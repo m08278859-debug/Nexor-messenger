@@ -3,6 +3,7 @@ package com.nexor.messenger
 import android.content.Context
 import com.google.crypto.tink.KeyTemplates
 import com.google.crypto.tink.integration.android.AndroidKeysetManager
+import com.google.crypto.tink.hybrid.HybridConfig
 
 /**
  * Persists the device's HPKE identity in private preferences, with the keyset
@@ -16,6 +17,7 @@ class MessageCryptoIdentityStore(context: Context) {
 
     @Synchronized
     fun loadOrCreate(): MessageCryptoIdentity {
+        HybridConfig.register()
         val manager = AndroidKeysetManager.Builder()
             .withSharedPref(appContext, KEYSET_PREF_KEY, KEYSET_PREF_FILE)
             .withKeyTemplate(KeyTemplates.get(HPKE_TEMPLATE))
