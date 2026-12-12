@@ -15,7 +15,7 @@ This is local-at-rest protection for the profile only. It does not encrypt conve
 
 ## Experimental source helpers (not active in the UI)
 
-`MessageSafetyChecks` contains offline heuristic checks for password/PIN-like strings, contextual one-time codes, possible phone numbers, and URL structure (non-HTTPS, IP-literal hosts, user-info in URLs, and punycode hosts). Unit tests cover representative cases. These checks are not yet wired into a message composer, are not antivirus or a reputation service, can miss secrets or malicious links, and can produce false positives. Message text must be checked locally and must never be sent to a third party for this feature.
+`MessageSafetyChecks` is connected to a local checker panel on the home screen. The user can paste text and run offline heuristic checks for password/PIN-like strings, contextual one-time codes, possible phone numbers, and selected URL structure risks (non-HTTPS, IP-literal hosts, user-info in URLs, and punycode hosts). Unit tests cover representative cases. The checker does not send messages, does not contact a reputation service, and is not antivirus; it can miss secrets or malicious links and can produce false positives. Message text remains on-device for this check.
 
 ## Not implemented
 
