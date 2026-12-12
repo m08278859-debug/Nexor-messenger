@@ -47,6 +47,9 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
+
+    // Reviewed cryptographic primitives; HPKE X25519 + HKDF-SHA256 + AES-256-GCM.
+    implementation("com.google.crypto.tink:tink-android:1.24.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
