@@ -13,6 +13,10 @@ This document separates implemented protections from unfinished messaging securi
 
 This is local-at-rest protection for the profile only. It does not encrypt conversations and is not end-to-end encryption.
 
+## Local owner-password gate (prototype)
+
+The home screen has a local owner-password setup/login gate. On first use, the owner chooses a password of at least 12 characters. The app stores a salted PBKDF2-HMAC-SHA256 verifier (310,000 iterations), not the plaintext password. The password is never committed to the repository and must be chosen privately on the device. This is only a local UI gate: because the current app has no server identity or server-enforced roles, a modified APK or rooted/compromised device can bypass it. It is not sufficient for production administrator authorization.
+
 ## Experimental source helpers (not active in the UI)
 
 `MessageSafetyChecks` is connected to a local checker panel on the home screen. The user can paste text and run offline heuristic checks for password/PIN-like strings, contextual one-time codes, possible phone numbers, and selected URL structure risks (non-HTTPS, IP-literal hosts, user-info in URLs, and punycode hosts). Unit tests cover representative cases. The checker does not send messages, does not contact a reputation service, and is not antivirus; it can miss secrets or malicious links and can produce false positives. Message text remains on-device for this check.
