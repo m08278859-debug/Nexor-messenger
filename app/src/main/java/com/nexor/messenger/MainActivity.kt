@@ -109,14 +109,14 @@ private fun NexorApp(
             Button(
                 onClick = {
                     val clean = nicknameInput.trim()
-                    if (clean.length in 2..24) {
+                    if (ProfileRules.isValidNickname(clean)) {
                         val id = UUID.randomUUID().toString().replace("-", "").take(12).uppercase()
                         nickname = clean
                         userId = id
                         onSaveProfile(clean, id)
                     }
                 },
-                enabled = nicknameInput.trim().length in 2..24,
+                enabled = ProfileRules.isValidNickname(nicknameInput.trim()),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Создать профиль")
