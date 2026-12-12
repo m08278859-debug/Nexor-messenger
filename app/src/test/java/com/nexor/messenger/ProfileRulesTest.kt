@@ -6,10 +6,20 @@ import org.junit.Test
 
 class ProfileRulesTest {
     @Test
-    fun nicknameMustContainTwoToTwentyFourCharacters() {
-        assertFalse("A".trim().length in 2..24)
-        assertTrue("Nexor".trim().length in 2..24)
-        assertTrue("A".repeat(24).length in 2..24)
-        assertFalse("A".repeat(25).length in 2..24)
+    fun acceptsNicknamesWithinLengthRange() {
+        assertTrue(ProfileRules.isValidNickname("Nexor"))
+        assertTrue(ProfileRules.isValidNickname("A".repeat(24)))
+    }
+
+    @Test
+    fun rejectsTooShortOrTooLongNicknames() {
+        assertFalse(ProfileRules.isValidNickname("A"))
+        assertFalse(ProfileRules.isValidNickname("A".repeat(25)))
+        assertFalse(ProfileRules.isValidNickname("   "))
+    }
+
+    @Test
+    fun rejectsControlCharacters() {
+        assertFalse(ProfileRules.isValidNickname("Nexor\nAdmin"))
     }
 }
