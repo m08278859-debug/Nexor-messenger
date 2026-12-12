@@ -82,7 +82,7 @@ private fun NexorApp(
             if (profileUnreadable) {
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    "Не удалось расшифровать сохранённый профиль. Старые данные не удалены; можно создать новый профиль.",
+                    "Не удалось расшифровать сохранённый профиль. Создание нового профиля заменит старую запись.",
                     color = MaterialTheme.colorScheme.error,
                     fontSize = 13.sp
                 )

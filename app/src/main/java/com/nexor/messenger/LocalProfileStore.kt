@@ -73,9 +73,15 @@ class LocalProfileStore(context: Context) {
         val iv = packed.copyOfRange(0, GCM_IV_LENGTH_BYTES)
         val ciphertext = packed.copyOfRange(GCM_IV_LENGTH_BYTES, packed.size)
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
+        cipher.init(Cipher.DECRYPT_MODE, getExistingKey(), GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
         cipher.updateAAD(ASSOCIATED_DATA)
         return cipher.doFinal(ciphertext)
+    }
+
+    private fun getExistingKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
+        return keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+            ?: throw IllegalStateException("The local profile encryption key is missing")
     }
 
     private fun getOrCreateKey(): SecretKey {
