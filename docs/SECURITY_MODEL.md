@@ -13,6 +13,10 @@ This document separates implemented protections from unfinished messaging securi
 
 This is local-at-rest protection for the profile only. It does not encrypt conversations and is not end-to-end encryption.
 
+## Experimental source helpers (not active in the UI)
+
+`MessageSafetyChecks` contains offline heuristic checks for password/PIN-like strings, contextual one-time codes, possible phone numbers, and URL structure (non-HTTPS, IP-literal hosts, user-info in URLs, and punycode hosts). Unit tests cover representative cases. These checks are not yet wired into a message composer, are not antivirus or a reputation service, can miss secrets or malicious links, and can produce false positives. Message text must be checked locally and must never be sent to a third party for this feature.
+
 ## Not implemented
 
 - Account registration or server-side identity.
