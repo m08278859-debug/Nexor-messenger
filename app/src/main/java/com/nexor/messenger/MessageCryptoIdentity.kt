@@ -3,7 +3,6 @@ package com.nexor.messenger
 import android.util.Base64
 import com.google.crypto.tink.HybridDecrypt
 import com.google.crypto.tink.HybridEncrypt
-import com.google.crypto.tink.InsecureSecretKeyAccess
 import com.google.crypto.tink.KeysetHandle
 import com.google.crypto.tink.KeyTemplates
 import com.google.crypto.tink.TinkJsonProtoKeysetFormat
