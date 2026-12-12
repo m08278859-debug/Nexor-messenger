@@ -11,6 +11,7 @@ Android-first messenger project. Current version: **0.2.0 (local profile protect
 - Migration from the 0.1.0 local profile format.
 - No phone number, email, Google account, network permissions, analytics, or ads.
 - The UI distinguishes local profile encryption from end-to-end message encryption.
+- Source-only offline checks for password/PIN-like text, one-time codes, possible phone numbers, and suspicious URL structure have been added with unit tests; they are not yet connected to a message composer, so no in-app warning is active yet.
 
 ## Important limitations
 
