@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.UUID
@@ -38,7 +39,8 @@ class MainActivity : ComponentActivity() {
                         initialProfile = profile,
                         profileUnreadable = unreadable,
                         onSaveProfile = store::save,
-                        onResetProfile = store::clear
+                        onResetProfile = store::clear,
+                        adminStore = AdminCredentialStore(applicationContext)
                     )
                 }
             }
@@ -66,7 +68,8 @@ private fun NexorApp(
     initialProfile: UserProfile?,
     profileUnreadable: Boolean,
     onSaveProfile: (UserProfile) -> Unit,
-    onResetProfile: () -> Unit
+    onResetProfile: () -> Unit,
+    adminStore: AdminCredentialStore
 ) {
     var nickname by remember { mutableStateOf(initialProfile?.nickname.orEmpty()) }
     var userId by remember { mutableStateOf(initialProfile?.userId.orEmpty()) }
@@ -121,7 +124,7 @@ private fun NexorApp(
             )
         }
     } else {
-        HomeScreen(nickname, userId) {
+        HomeScreen(nickname, userId, adminStore) {
             onResetProfile()
             nickname = ""
             userId = ""
@@ -131,7 +134,11 @@ private fun NexorApp(
 }
 
 @Composable
-private fun HomeScreen(nickname: String, userId: String, onReset: () -> Unit) {
+private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCredentialStore, onReset: () -> Unit) {
+    var adminDialog by remember { mutableStateOf(false) }
+    var adminPassword by remember { mutableStateOf("") }
+    var adminError by remember { mutableStateOf("") }
+    var adminUnlocked by remember { mutableStateOf(false) }
     var safetyDraft by remember { mutableStateOf("") }
     var safetyReport by remember { mutableStateOf<List<String>?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
@@ -145,6 +152,36 @@ private fun HomeScreen(nickname: String, userId: String, onReset: () -> Unit) {
                 Text("Привет, $nickname", fontSize = 26.sp, fontWeight = FontWeight.Bold)
             }
             Text("0.2.0", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = { adminDialog = true; adminPassword = ""; adminError = "" }, modifier = Modifier.fillMaxWidth()) { Text("Панель администратора") }
+        if (adminDialog) {
+            AlertDialog(
+                onDismissRequest = { adminDialog = false; adminPassword = "" },
+                title = { Text(if (adminUnlocked) "Панель администратора" else if (adminStore.isConfigured()) "Вход администратора" else "Создание пароля владельца") },
+                text = {
+                    Column {
+                        Text(if (adminUnlocked) "Локальная демонстрационная панель. Управление пользователями появится после создания серверной системы аккаунтов и ролей." else if (adminStore.isConfigured()) "Введите пароль владельца." else "Задайте пароль длиной не менее 12 символов. Он останется на этом устройстве; не отправляйте его в чат и не сохраняйте в GitHub.")
+                        if (!adminUnlocked) {
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(value = adminPassword, onValueChange = { adminPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Пароль администратора") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                        }
+                        if (adminError.isNotBlank()) Text(adminError, color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                confirmButton = {
+                    if (adminUnlocked) TextButton(onClick = { adminUnlocked = false; adminDialog = false }) { Text("Закрыть") }
+                    else TextButton(onClick = {
+                        try {
+                            if (adminStore.isConfigured()) {
+                                if (adminStore.verify(adminPassword.toCharArray())) { adminUnlocked = true; adminError = "" } else adminError = "Неверный пароль."
+                            } else { adminStore.setPassword(adminPassword.toCharArray()); adminUnlocked = true; adminError = "" }
+                            adminPassword = ""
+                        } catch (_: Exception) { adminError = "Не удалось сохранить пароль. Минимум 12 символов." }
+                    }, enabled = adminPassword.length >= if (adminStore.isConfigured()) 1 else 12) { Text(if (adminStore.isConfigured()) "Войти" else "Сохранить пароль") }
+                },
+                dismissButton = { if (!adminUnlocked) TextButton(onClick = { adminDialog = false; adminPassword = "" }) { Text("Отмена") } }
+            )
         }
         Spacer(Modifier.height(20.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
