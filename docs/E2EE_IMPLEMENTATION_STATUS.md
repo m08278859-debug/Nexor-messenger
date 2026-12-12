@@ -7,6 +7,7 @@ Status: **first cryptographic building block only; not production-ready and not 
 - Google Tink 1.24.0 Android dependency.
 - HPKE message encryption using X25519, HKDF-SHA256, and AES-256-GCM.
 - Recipient public-key export.
+- Persistent HPKE device identity keyset stored in private preferences and wrapped by Android Keystore; startup fails closed if Tink reports that Keystore wrapping is unavailable.
 - Conversation context is bound to the encryption operation.
 - Unit tests cover recipient decryption, wrong-recipient rejection, wrong-context rejection, and ciphertext modification rejection.
 
