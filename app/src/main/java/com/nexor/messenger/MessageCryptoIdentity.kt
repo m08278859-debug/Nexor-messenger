@@ -40,7 +40,7 @@ class MessageCryptoIdentity private constructor(
         return String(plaintext, StandardCharsets.UTF_8)
     }
 
-    companion object {
+    internal companion object {
         private const val HPKE_TEMPLATE =
             "DHKEM_X25519_HKDF_SHA256_HKDF_SHA256_AES_256_GCM"
         private const val CONTEXT_PREFIX = "NexorMessage:v1:"
@@ -48,6 +48,8 @@ class MessageCryptoIdentity private constructor(
         init {
             HybridConfig.register()
         }
+
+        fun fromKeysetHandle(handle: KeysetHandle): MessageCryptoIdentity = MessageCryptoIdentity(handle)
 
         fun generate(): MessageCryptoIdentity {
             val template = KeyTemplates.get(HPKE_TEMPLATE)
