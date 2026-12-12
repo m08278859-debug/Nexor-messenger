@@ -141,6 +141,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var adminUnlocked by remember { mutableStateOf(false) }
     var safetyDraft by remember { mutableStateOf("") }
     var safetyReport by remember { mutableStateOf<List<String>?>(null) }
+    var transparencyExpanded by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -228,6 +229,25 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 }
                 Spacer(Modifier.height(6.dp))
                 Text("Проверка эвристическая: возможны пропуски и ложные срабатывания. Это не антивирус и не отправка сообщения.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("Nexor AI — прозрачность защиты", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("Помощник объясняет только те функции, которые действительно есть в текущей сборке.")
+                TextButton(onClick = { transparencyExpanded = !transparencyExpanded }) {
+                    Text(if (transparencyExpanded) "Скрыть объяснение" else "Что защищено сейчас?")
+                }
+                if (transparencyExpanded) {
+                    Text("• Профиль хранится в зашифрованном виде в приватном хранилище приложения; ключ создаёт Android Keystore.")
+                    Text("• Пароль панели администратора хранится как солёный PBKDF2-HMAC-SHA256-верификатор, а не как открытый текст.")
+                    Text("• Проверка текста и ссылок выполняется локально эвристиками; она может ошибаться и не является антивирусом.")
+                    Text("• Переписки пока нет: сервер доставки, E2EE, проверка ключей собеседника и синхронизация устройств не реализованы.")
+                    Text("• Локальный пароль администратора не защищает сервер и может быть обойдён при модификации приложения или компрометации устройства.")
+                    Text("Не отправляй секретные данные через эту тестовую сборку.")
+                }
             }
         }
         Spacer(Modifier.height(16.dp))
