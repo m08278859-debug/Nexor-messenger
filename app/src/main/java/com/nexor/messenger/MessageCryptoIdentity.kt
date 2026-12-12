@@ -1,6 +1,6 @@
 package com.nexor.messenger
 
-import android.util.Base64
+import java.util.Base64
 import com.google.crypto.tink.HybridDecrypt
 import com.google.crypto.tink.HybridEncrypt
 import com.google.crypto.tink.KeysetHandle
@@ -31,7 +31,7 @@ class MessageCryptoIdentity private constructor(
     fun decrypt(ciphertextBase64: String, conversationContext: String): String {
         require(conversationContext.isNotBlank()) { "Conversation context is required" }
         val ciphertext = try {
-            Base64.decode(ciphertextBase64, Base64.NO_WRAP)
+            Base64.getDecoder().decode(ciphertextBase64)
         } catch (_: IllegalArgumentException) {
             throw GeneralSecurityException("Invalid encrypted message encoding")
         }
@@ -70,7 +70,7 @@ class MessageCryptoIdentity private constructor(
                 plaintext.toByteArray(StandardCharsets.UTF_8),
                 contextInfo(conversationContext)
             )
-            return Base64.encodeToString(ciphertext, Base64.NO_WRAP)
+            return Base64.getEncoder().withoutPadding().encodeToString(ciphertext)
         }
 
         private fun contextInfo(conversationContext: String): ByteArray =
