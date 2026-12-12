@@ -1,6 +1,7 @@
 package com.nexor.messenger
 
 import org.junit.Assert.assertEquals
+import java.util.Base64
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -57,9 +58,9 @@ class MessageCryptoIdentityTest {
             "Проверка целостности",
             "conversation-E"
         )
-        val bytes = android.util.Base64.decode(ciphertext, android.util.Base64.NO_WRAP)
+        val bytes = Base64.getDecoder().decode(ciphertext)
         bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
-        val modified = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        val modified = Base64.getEncoder().withoutPadding().encodeToString(bytes)
 
         assertThrows(Exception::class.java) {
             recipient.decrypt(modified, "conversation-E")
