@@ -21,13 +21,13 @@ object MessageSafetyChecks {
     }
 
     private val passwordPattern = Regex(
-        """(?iu)\\b(password|passcode|парол[ья]|пин-код|pin)\\s*[:=]?\\s*\\S{3,}"""
+        """(?iu)\b(password|passcode|парол[ья]|пин-код|pin)\s*[:=]?\s*\S{3,}"""
     )
     private val otpContextPattern = Regex(
         """(?iu)(код подтверждения|одноразовый код|verification code|one.time code|otp)[^0-9]{0,20}([0-9]{4,8})"""
     )
     private val phonePattern = Regex(
-        """(?<![A-Za-z0-9])(?:\\+|00)?[0-9](?:[0-9 ()-]{6,}[0-9])(?![A-Za-z0-9])"""
+        """(?<![A-Za-z0-9])(?:\+|00)?[0-9](?:[0-9 ()-]{6,}[0-9])(?![A-Za-z0-9])"""
     )
 
     fun findSensitiveData(text: String): List<SensitiveFinding> {
@@ -83,6 +83,6 @@ object MessageSafetyChecks {
     }
 
     private val IPV4_PATTERN = Regex(
-        """^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}$"""
+        """^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$"""
     )
 }
