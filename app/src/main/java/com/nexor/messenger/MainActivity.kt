@@ -234,7 +234,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         Spacer(Modifier.height(16.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
-                Text("Nexor AI — прозрачность защиты", fontWeight = FontWeight.SemiBold)
+                Text("Nexor — прозрачность защиты", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Text("Помощник объясняет только те функции, которые действительно есть в текущей сборке.")
                 TextButton(onClick = { transparencyExpanded = !transparencyExpanded }) {
