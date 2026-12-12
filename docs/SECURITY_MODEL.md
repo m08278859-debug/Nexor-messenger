@@ -1,32 +1,46 @@
-# Security and privacy model (planned)
+# Nexor Messenger security model
 
-This document describes design requirements, not features already delivered.
+This document separates implemented protections from unfinished messaging security.
 
-## Implemented in 0.1.0
+## Implemented in 0.2.0
 
-- A nickname and random local profile ID are created on the device.
-- The profile is stored in app-private preferences.
-- The current app has no network permission and does not send profile data anywhere.
+- Local nickname and random profile ID.
+- Profile data is encrypted with AES-256-GCM before being stored in app-private preferences.
+- The AES key is generated and held by Android Keystore; app code does not export the key.
+- Existing 0.1.0 plaintext profile preferences are migrated when encryption succeeds. The old entry is cleared only after the encrypted profile can be read back.
+- Android backup is disabled.
+- The current app has no network permission and does not transmit profile data.
 
-## Not implemented yet
+This is local-at-rest protection for the profile only. It does not encrypt conversations and is not end-to-end encryption.
+
+## Not implemented
 
 - Account registration or server-side identity.
 - Contact invitations, owner approval, blocking, or moderation.
-- Message transport, message storage, or end-to-end encryption.
-- Link reputation checks, secret detection, GIF creation, or AI assistance.
+- Message transport or encrypted offline delivery.
+- Signal Protocol sessions, prekeys, Double Ratchet, identity-key verification, or safety numbers.
+- End-to-end encrypted group messaging.
+- Local encrypted message database.
+- Sensitive-data warnings in a message composer.
+- Link reputation checks, GIF creation, or AI assistance.
 
-## Requirements before real messaging
+## E2EE requirements before enabling chat
 
-1. Use a maintained, independently reviewed end-to-end encryption protocol/library. Never invent cryptographic algorithms.
-2. Generate and protect private keys on the user's device using Android Keystore where supported.
-3. Authenticate contact identity and provide a QR/safety-number verification flow.
-4. Send only encrypted message envelopes through the relay. The relay must not receive plaintext message bodies or private keys.
-5. Explain that a relay can still observe limited metadata such as connection times, routing identifiers, and message sizes.
-6. Retain undelivered ciphertext only as long as needed for offline delivery; document expiry and deletion behavior.
-7. Make invitation links request access only. The owner must explicitly approve each request.
-8. Keep admin tools separate from private chat contents. Admins may manage membership and user-submitted reports, but must not silently read E2EE messages.
-9. Add rate limits, abuse reporting, secure session handling, and independent security testing before public release.
+1. Integrate a maintained, reviewed protocol implementation. Do not design a custom cipher or key exchange.
+2. Review dependency licensing, Android compatibility, API stability, maintenance, and build reproducibility before selecting a library.
+3. Generate identity keys and session state on each device. Protect local secrets with Android Keystore where possible.
+4. Implement authenticated key exchange and asynchronous session setup for offline recipients.
+5. Provide QR/safety-number verification and clear warnings when a contact's identity key changes.
+6. Encrypt message content on the sender's device and decrypt only on the recipient's device.
+7. The relay may route and temporarily queue ciphertext but must never receive plaintext message bodies or private keys.
+8. Explain metadata exposure: a relay may still observe routing identifiers, connection times, delivery timing, and ciphertext sizes.
+9. Add replay protection, message ordering, duplicate handling, key rotation, device replacement, and secure deletion behavior.
+10. Add protocol interoperability tests, tamper tests, multi-device tests, and an independent security review before public release.
+
+## Library evaluation note
+
+Signal's libsignal implements the Signal Protocol and Double Ratchet, but its upstream project says use outside Signal is unsupported and APIs may change. It is also distributed under AGPLv3. This project must complete a license and maintenance review before deciding whether to adopt it.
 
 ## Honest product claims
 
-Do not call the app secure, anonymous, or fully encrypted until those properties are implemented and tested. A nickname or random ID is not proof of a person's real identity.
+Do not call Nexor anonymous, fully encrypted, or secure for private conversations until E2EE is integrated, tested between separate devices, and independently reviewed. A nickname or random ID is not proof of someone's real identity.
