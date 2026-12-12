@@ -1,23 +1,24 @@
 # Nexor Messenger
 
-Android-first messenger project. Current version: **0.1.0 (foundation)**.
+Android-first messenger project. Current version: **0.2.0 (local profile protection)**.
 
 ## Current implementation
 
 - Native Android app using Kotlin and Jetpack Compose.
-- Local nickname profile (2–24 characters).
-- Random local Nexor ID.
-- Profile is stored on the device using app-private preferences.
+- Local nickname profile (2–24 characters) and random Nexor ID.
+- Profile is encrypted with AES-256-GCM before local storage.
+- The encryption key is generated and held by Android Keystore.
+- Migration from the 0.1.0 local profile format.
 - No phone number, email, Google account, network permissions, analytics, or ads.
-- A status screen clearly distinguishes implemented local features from planned network features.
+- The UI distinguishes local profile encryption from end-to-end message encryption.
 
 ## Important limitations
 
-This is an early local prototype, not yet an internet messenger. Profiles are not registered with a server, contacts cannot be invited, and messages are not delivered. End-to-end encryption has not been implemented yet. Do not treat the current build as a secure messaging product.
+This is not yet an internet messenger. Profiles are not registered with a server, contacts cannot be invited, and messages are not delivered. **End-to-end encryption for conversations has not been implemented.** Do not use this prototype to send private information.
 
 ## Security direction
 
-Before network messaging is enabled, the project must adopt a reviewed end-to-end encryption protocol/library, authenticated key exchange, device-side key protection, secure transport, replay protection, and an independently reviewable server design. Do not implement custom cryptography or claim security before it is tested.
+Before network messaging is enabled, adopt a maintained and reviewed E2EE protocol/library, implement identity-key verification and asynchronous session setup, protect keys on each device, and build a relay that only handles ciphertext. Do not implement custom cryptography or claim security before testing.
 
 The planned invitation system will use owner approval. A public link must only create a join request, never grant automatic access. The administrator must not be able to read private E2EE message contents.
 
