@@ -132,6 +132,8 @@ private fun NexorApp(
 
 @Composable
 private fun HomeScreen(nickname: String, userId: String, onReset: () -> Unit) {
+    var safetyDraft by remember { mutableStateOf("") }
+    var safetyReport by remember { mutableStateOf<List<String>?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -162,6 +164,33 @@ private fun HomeScreen(nickname: String, userId: String, onReset: () -> Unit) {
                 Text("Пока здесь тихо", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Text("Отправка сообщений появится после подключения сервера и полноценного сквозного шифрования.")
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("Локальная проверка текста", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("Поиск возможных паролей, кодов и номеров выполняется только на этом устройстве. Сообщения не отправляются.")
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(value = safetyDraft, onValueChange = { safetyDraft = it; safetyReport = null }, modifier = Modifier.fillMaxWidth(), label = { Text("Текст для проверки") }, minLines = 3)
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = {
+                    val findings = MessageSafetyChecks.findSensitiveData(safetyDraft).map { it.explanation }.toMutableList()
+                    val urls = Regex("""https?://[^\\s<>()]+""", RegexOption.IGNORE_CASE).findAll(safetyDraft).map { it.value }.toList()
+                    urls.forEach { url ->
+                        val link = MessageSafetyChecks.inspectUrl(url)
+                        if (link.shouldWarn) findings += "Ссылка требует внимания: " + link.risks.joinToString { it.name }
+                    }
+                    safetyReport = findings.distinct()
+                }, enabled = safetyDraft.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Проверить на устройстве") }
+                safetyReport?.let { findings ->
+                    Spacer(Modifier.height(8.dp))
+                    if (findings.isEmpty()) Text("Явных совпадений не найдено. Это не гарантирует безопасность текста или ссылок.", color = MaterialTheme.colorScheme.primary)
+                    else findings.forEach { Text("• $it", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 3.dp)) }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Проверка эвристическая: возможны пропуски и ложные срабатывания. Это не антивирус и не отправка сообщения.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             }
         }
         Spacer(Modifier.height(16.dp))
