@@ -177,7 +177,7 @@ private fun HomeScreen(nickname: String, userId: String, onReset: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = {
                     val findings = MessageSafetyChecks.findSensitiveData(safetyDraft).map { it.explanation }.toMutableList()
-                    val urls = Regex("""https?://[^\\s<>()]+""", RegexOption.IGNORE_CASE).findAll(safetyDraft).map { it.value }.toList()
+                    val urls = Regex("""https?://[^\s<>()]+""", RegexOption.IGNORE_CASE).findAll(safetyDraft).map { it.value }.toList()
                     urls.forEach { url ->
                         val link = MessageSafetyChecks.inspectUrl(url)
                         if (link.shouldWarn) findings += "Ссылка требует внимания: " + link.risks.joinToString { it.name }
