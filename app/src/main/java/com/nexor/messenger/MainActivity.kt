@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
                         initialInviteId = incomingInviteId,
                         onSaveProfile = store::save,
                         onResetProfile = store::clear,
-                        adminStore = AdminCredentialStore(),
+                        adminStore = AdminCredentialStore(applicationContext),
                         trustedContactStore = TrustedContactStore(applicationContext)
                     )
                 }
