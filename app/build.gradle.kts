@@ -33,6 +33,13 @@ android {
     }
 
     kotlinOptions { jvmTarget = "17" }
+
+    // JVM networking libraries bundle duplicate metadata files; Android needs only one copy.
+    packaging {
+        resources {
+            pickFirsts += "META-INF/INDEX.LIST"
+        }
+    }
 }
 
 dependencies {
