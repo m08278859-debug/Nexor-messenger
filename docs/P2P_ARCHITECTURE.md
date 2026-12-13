@@ -1,6 +1,6 @@
 # Nexor Messenger — P2P messaging architecture
 
-Status: **transport foundation added; not yet operational end-to-end**. Android WebRTC data-channel code, a secure-WebSocket signaling client, and a minimal Node signaling service are now in this feature branch. There is no deployed WSS endpoint, chat UI integration, TURN configuration, or successful two-device test yet.
+Status: **chat UI and P2P session integration added; real-world operation not yet validated**. Android WebRTC data-channel code, a secure-WebSocket signaling client, a basic Compose chat flow, and a containerized Node signaling service are in this feature branch. There is no deployed WSS endpoint, TURN configuration, or successful two-device test yet.
 
 ## Product rule
 
@@ -55,10 +55,10 @@ With strict P2P and no message relay/mailbox, a message cannot reach a recipient
 3. Select a maintained application-level E2EE protocol/library and complete license/API review. DTLS alone is not the final E2EE design.
 4. Implement persistent device identity keys protected by Android Keystore where supported, QR verification, key-change warnings, and secure session state.
 5. [Implemented in session layer] WebRTC reliable/ordered data channel, signed-envelope receive/decrypt, message IDs, duplicate suppression, encrypted local history, signed delivery receipts, and retry of unacknowledged outgoing messages. Still wire the session into the chat UI and validate on two devices.
-6. Test two independent Android devices on the same Wi-Fi and on different networks, including direct connectivity failure and TURN fallback.
+6. [Pending] Deploy a WSS signaling endpoint and configure TURN fallback; test two independent Android devices on the same Wi-Fi and on different networks, including direct connectivity failure.
 7. Test tampering, replay, wrong-peer identity, changed keys, app restart, network loss, and duplicate delivery.
 8. Update the in-app transparency panel only after each behavior is actually implemented and tested.
 
 ## Current repository reality
 
-The current 0.2.0 app is still a local-profile prototype. It has no Internet permission, no signaling endpoint, no WebRTC dependency, no message transport, and no conversation E2EE. This document is a design baseline, not a claim that P2P messaging is already working.
+The current 0.2.0 app has a basic P2P chat flow and local cryptographic/session integration. A live WSS signaling endpoint and TURN service are not configured, and no two-device integration test has passed. Do not treat this branch as a production messaging release.
