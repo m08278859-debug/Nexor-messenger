@@ -90,7 +90,7 @@ class NexterDirectoryClient(
         return when (parsed?.optString("error")) {
             "ID_ALREADY_CLAIMED" -> "Этот Nexter ID уже привязан к другому ключу устройства."
             "INVALID_PROOF" -> "Сервер не подтвердил владение профилем. Повтори регистрацию."
-            "DIRECTORY_STORAGE_UNAVAILABLE" -> "Каталог пока не имеет подключённого постоянного хранилища."
+            "DIRECTORY_STORAGE_UNAVAILABLE", "DIRECTORY_STORAGE_NOT_CONFIGURED" -> "Каталог пока не имеет подключённого постоянного хранилища. Регистрация станет доступна после настройки хранилища."
             "RATE_LIMITED" -> "Слишком много запросов. Попробуй немного позже."
             else -> parsed?.optString("message")?.takeIf { it.isNotBlank() }
                 ?: "Ошибка каталога (HTTP $status)."
