@@ -1,6 +1,6 @@
 # Nexor Messenger — P2P messaging architecture
 
-Status: **design decision / not yet implemented**. This document records the intended transport; it must not be presented in the app as a working feature until two-device tests pass.
+Status: **transport foundation added; not yet operational end-to-end**. Android WebRTC data-channel code, a secure-WebSocket signaling client, and a minimal Node signaling service are now in this feature branch. There is no deployed WSS endpoint, chat UI integration, TURN configuration, or successful two-device test yet.
 
 ## Product rule
 
@@ -50,11 +50,11 @@ With strict P2P and no message relay/mailbox, a message cannot reach a recipient
 
 ## Implementation gates
 
-1. Select and pin a maintained Android WebRTC implementation; verify license, artifact availability, ABI coverage, and reproducible Gradle builds.
-2. Design and review the signaling protocol. Authenticate requests, rate-limit them, expire offers/candidates, and prevent replay.
+1. [Foundation added] Pin the Android WebRTC implementation and add a reliable/ordered data channel. Verify the selected artifact, license, ABI coverage, and reproducible Gradle builds in CI.
+2. [Prototype added] WebSocket signaling forwards only offer/answer/ICE candidates; room tokens are 128-bit-or-stronger random values, rooms are limited to two peers and expire. Add production authentication, robust replay protection, deployment and operational abuse controls.
 3. Select a maintained application-level E2EE protocol/library and complete license/API review. DTLS alone is not the final E2EE design.
 4. Implement persistent device identity keys protected by Android Keystore where supported, QR verification, key-change warnings, and secure session state.
-5. Implement the P2P data channel, message IDs, ordering, acknowledgements, retry, duplicate suppression, and encrypted local history.
+5. [Transport foundation added] WebRTC reliable/ordered data channel and signed-envelope JSON codec exist. Still implement verified envelope receive/decrypt, message IDs, acknowledgements, retry, duplicate suppression, and encrypted local history.
 6. Test two independent Android devices on the same Wi-Fi and on different networks, including direct connectivity failure and TURN fallback.
 7. Test tampering, replay, wrong-peer identity, changed keys, app restart, network loss, and duplicate delivery.
 8. Update the in-app transparency panel only after each behavior is actually implemented and tested.
