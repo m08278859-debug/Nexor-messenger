@@ -27,9 +27,9 @@ class SharedPreferencesMessageReplayGuard(context: Context) : MessageReplayGuard
         val storageKey = key(conversationId)
         val updated = preferences.getStringSet(storageKey, emptySet()).orEmpty().toMutableSet()
         if (messageId in updated) return
-        // Bound metadata growth. This is a duplicate guard, not a permanent audit log.
-        if (updated.size >= MAX_IDS_PER_CONVERSATION) {
-            updated.clear()
+        // Fail closed rather than clearing old IDs and allowing an old envelope to replay.
+        check(updated.size < MAX_IDS_PER_CONVERSATION) {
+            "Replay-protection capacity reached; refusing additional messages"
         }
         updated.add(messageId)
         check(preferences.edit().putStringSet(storageKey, updated).commit()) {
