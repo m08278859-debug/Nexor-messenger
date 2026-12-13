@@ -37,7 +37,7 @@ class WebRtcP2PTransport(
     private var peerConnection: PeerConnection? = null
     private var dataChannel: DataChannel? = null
     @Volatile private var closed = false
-    private lateinit var signaling: P2PSignalingSocket
+    @Volatile private var signaling: P2PSignalingSocket? = null
 
     init {
         val factory = sharedFactory(appContext)
@@ -57,7 +57,7 @@ class WebRtcP2PTransport(
                 listener.onStateChanged("ICE_GATHERING_" + state.name)
             }
             override fun onIceCandidate(candidate: IceCandidate) {
-                signaling.send(JSONObject().put("type", "candidate").put("sdpMid", candidate.sdpMid)
+                signaling?.send(JSONObject().put("type", "candidate").put("sdpMid", candidate.sdpMid)
                     .put("sdpMLineIndex", candidate.sdpMLineIndex).put("candidate", candidate.sdp))
             }
             override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) = Unit
@@ -100,7 +100,7 @@ class WebRtcP2PTransport(
         dataChannel?.dispose()
         peerConnection?.close()
         peerConnection?.dispose()
-        signaling.close()
+        signaling?.close()
         listener.onStateChanged("CLOSED")
     }
 
@@ -167,7 +167,7 @@ class WebRtcP2PTransport(
 
     private fun setLocalDescription(description: SessionDescription, type: String) {
         peerConnection?.setLocalDescription(object : SdpObserver {
-            override fun onSetSuccess() { signaling.send(JSONObject().put("type", type).put("sdp", description.description)) }
+            override fun onSetSuccess() { signaling?.send(JSONObject().put("type", type).put("sdp", description.description)) }
             override fun onSetFailure(error: String) { listener.onStateChanged("LOCAL_SDP_FAILED") }
             override fun onCreateSuccess(description: SessionDescription) = Unit
             override fun onCreateFailure(error: String) = Unit
