@@ -810,9 +810,6 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                         val signingIdentity = MessageSigningIdentityStore(appContext).loadOrCreate()
                                         P2PMessageSession(
                                             context = appContext,
-                                            signalingUrl = null,
-                                            roomToken = null,
-                                            localPeerId = userId,
                                             initiator = initiator,
                                             localUserId = userId,
                                             remoteUserId = contact.nexorId,

@@ -12,9 +12,6 @@ import java.util.UUID
  */
 class P2PMessageSession(
     context: Context,
-    signalingUrl: String?,
-    roomToken: String?,
-    localPeerId: String,
     initiator: Boolean,
     private val localUserId: String,
     private val remoteUserId: String,
@@ -38,9 +35,6 @@ class P2PMessageSession(
     private val receiver = MessageEnvelopeReceiver(replayGuard)
     private val transport = WebRtcP2PTransport(
         context = context,
-        signalingUrl = signalingUrl,
-        roomToken = roomToken,
-        localPeerId = localPeerId,
         initiator = initiator,
         listener = object : WebRtcP2PTransport.Listener {
             override fun onStateChanged(state: String) = listener.onConnectionState(state)
