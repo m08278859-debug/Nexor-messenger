@@ -210,6 +210,8 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val appContext = LocalContext.current.applicationContext
     val avatarPrefs = remember(appContext) { appContext.getSharedPreferences("nexter_profile_ui", Context.MODE_PRIVATE) }
+    val profilePrefs = remember(appContext) { appContext.getSharedPreferences("nexter_profile_details", Context.MODE_PRIVATE) }
+    var profileDescription by remember { mutableStateOf(profilePrefs.getString("description", "").orEmpty()) }
     if (avatarUri.isEmpty()) avatarUri = avatarPrefs.getString("avatar_uri", "").orEmpty()
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -355,12 +357,13 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 NavigationBarItem(selected = selectedTab == 0, onClick = { selectedTab = 0 }, icon = { Text("💬") }, label = { Text("Чаты") })
-                NavigationBarItem(selected = selectedTab == 1, onClick = { selectedTab = 1 }, icon = { Text("👤") }, label = { Text("Профиль") })
+                NavigationBarItem(selected = selectedTab == 1, onClick = { selectedTab = 1 }, icon = { Text("👥") }, label = { Text("Контакты") })
+                NavigationBarItem(selected = selectedTab == 2, onClick = { selectedTab = 2 }, icon = { Text("👤") }, label = { Text("Профиль") })
             }
         }
     ) { innerPadding ->
     Column(Modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp)) {
-        if (selectedTab == 1) {
+        if (selectedTab == 2) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 val avatarBitmap = remember(avatarUri) {
@@ -380,7 +383,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         }
         Spacer(Modifier.height(12.dp))
         }
-        if (selectedTab == 1) {
+        if (selectedTab == 2) {
         Button(onClick = { adminDialog = true; adminPassword = ""; adminError = "" }, modifier = Modifier.fillMaxWidth()) { Text("Панель администратора") }
         if (adminDialog) {
             AlertDialog(
@@ -413,11 +416,41 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         Spacer(Modifier.height(20.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
-                Text("Твой Nexor ID", fontWeight = FontWeight.SemiBold)
+                Text("Твой Nexter ID", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Text(userId, color = MaterialTheme.colorScheme.primary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
-                Text("Это локальный идентификатор профиля. Он ещё не зарегистрирован на сервере.")
+                Text("Это твой идентификатор для поиска и добавления контактов.")
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("Описание профиля", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = profileDescription,
+                    onValueChange = {
+                        profileDescription = it.take(160)
+                        profilePrefs.edit().putString("description", profileDescription).apply()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Расскажи немного о себе") },
+                    placeholder = { Text("Например: привет! Я в Nexter.") },
+                    minLines = 2,
+                    maxLines = 4
+                )
+                Text("До 160 символов. Описание хранится на этом устройстве.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Как пользоваться Nexter", fontWeight = FontWeight.SemiBold)
+                Text("1. Открой «Контакты» и введи Nexter ID собеседника.")
+                Text("2. Найди профиль и сверь полный отпечаток ключа с человеком по другому каналу.")
+                Text("3. Сохрани проверенный контакт — он появится в списке чатов.")
+                Text("4. Открой «Чаты», чтобы перейти к переписке.")
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -527,7 +560,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                             contactLookupMessage = error.message ?: "Не удалось связаться с каталогом."
                         }
                     }
-                }, enabled = contactIdInput.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Найти по Nexter ID") }
+                }, enabled = contactIdInput.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Добавить контакт") }
                 if (contactLookupMessage.isNotBlank()) Text(contactLookupMessage, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                 OutlinedButton(onClick = {
                     val inviteCode = UUID.randomUUID().toString().replace("-", "")
@@ -683,7 +716,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("💬", fontSize = 34.sp)
                 Text("Пока здесь пусто", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Text("Добавь контакт в разделе «Профиль», и здесь появятся твои чаты.", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f))
+                Text("Добавь контакт во вкладке «Контакты», и здесь появится переписка.", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f))
             }
         }
         }
@@ -869,7 +902,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             }
         }
         }
-        if (selectedTab == 1) {
+        if (selectedTab == 2) {
         Spacer(Modifier.height(16.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
