@@ -1,6 +1,7 @@
 FROM node:22-alpine
 
 ENV NODE_ENV=production
+ENV DIRECTORY_DATA_FILE=/app/data/directory.json
 WORKDIR /app
 
 COPY package*.json ./
