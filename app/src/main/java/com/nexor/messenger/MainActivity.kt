@@ -1,6 +1,8 @@
 package com.nexor.messenger
 
 import android.os.Bundle
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -21,6 +23,13 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +62,7 @@ class MainActivity : ComponentActivity() {
         val profile = (result as? ProfileReadResult.Loaded)?.profile
         val unreadable = result is ProfileReadResult.Unreadable
 
+        val incomingInviteId = intent?.data?.takeIf { it.scheme == "nexter" && it.host == "invite" }?.getQueryParameter("from").orEmpty()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = androidx.compose.ui.graphics.Color(0xFF75E0C1),
@@ -63,6 +73,7 @@ class MainActivity : ComponentActivity() {
                     NexorApp(
                         initialProfile = profile,
                         profileUnreadable = unreadable,
+                        initialInviteId = incomingInviteId,
                         onSaveProfile = store::save,
                         onResetProfile = store::clear,
                         adminStore = AdminCredentialStore(applicationContext),
@@ -93,6 +104,7 @@ class MainActivity : ComponentActivity() {
 private fun NexorApp(
     initialProfile: UserProfile?,
     profileUnreadable: Boolean,
+    initialInviteId: String,
     onSaveProfile: (UserProfile) -> Unit,
     onResetProfile: () -> Unit,
     adminStore: AdminCredentialStore,
@@ -151,7 +163,7 @@ private fun NexorApp(
             )
         }
     } else {
-        HomeScreen(nickname, userId, adminStore, trustedContactStore) {
+        HomeScreen(nickname, userId, adminStore, trustedContactStore, initialInviteId) {
             onResetProfile()
             nickname = ""
             userId = ""
@@ -161,7 +173,11 @@ private fun NexorApp(
 }
 
 @Composable
-private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCredentialStore, trustedContactStore: TrustedContactStore, onReset: () -> Unit) {
+private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCredentialStore, trustedContactStore: TrustedContactStore, initialInviteId: String, onReset: () -> Unit) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var contactIdInput by remember { mutableStateOf(initialInviteId) }
+    var contactLookupMessage by remember { mutableStateOf(if (initialInviteId.isNotBlank()) "Приглашение получено от Nexter ID: $initialInviteId" else "") }
+    var avatarUri by remember { mutableStateOf("") }
     var adminDialog by remember { mutableStateOf(false) }
     var adminPassword by remember { mutableStateOf("") }
     var adminError by remember { mutableStateOf("") }
@@ -192,6 +208,15 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var attachmentToSave by remember { mutableStateOf<ChatAttachment?>(null) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val appContext = LocalContext.current.applicationContext
+    val avatarPrefs = remember(appContext) { appContext.getSharedPreferences("nexter_profile_ui", Context.MODE_PRIVATE) }
+    if (avatarUri.isEmpty()) avatarUri = avatarPrefs.getString("avatar_uri", "").orEmpty()
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { appContext.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            avatarUri = uri.toString()
+            avatarPrefs.edit().putString("avatar_uri", avatarUri).apply()
+        }
+    }
     val coroutineScope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         trustedContacts = withContext(Dispatchers.IO) { trustedContactStore.listAll() }
@@ -302,19 +327,35 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             }
         )
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text("NEXOR", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                Text("Привет, $nickname", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+    Scaffold(
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                NavigationBarItem(selected = selectedTab == 0, onClick = { selectedTab = 0 }, icon = { Text("💬") }, label = { Text("Чаты") })
+                NavigationBarItem(selected = selectedTab == 1, onClick = { selectedTab = 1 }, icon = { Text("👥") }, label = { Text("Контакты") })
+                NavigationBarItem(selected = selectedTab == 2, onClick = { selectedTab = 2 }, icon = { Text("👤") }, label = { Text("Профиль") })
+            }
+        }
+    ) { innerPadding ->
+    Column(Modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val avatarBitmap = remember(avatarUri) {
+                    runCatching { if (avatarUri.isBlank()) null else appContext.contentResolver.openInputStream(Uri.parse(avatarUri))?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
+                }
+                Box(Modifier.size(54.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer).clickable { avatarPicker.launch(arrayOf("image/*")) }, contentAlignment = Alignment.Center) {
+                    if (avatarBitmap != null) Image(bitmap = avatarBitmap, contentDescription = "Аватар профиля", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    else Text(nickname.take(1).uppercase(), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+                Column {
+                    Text(nickname, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text("Nexter ID: $userId", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Нажми на фото, чтобы изменить", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
             }
             Text("0.3.0", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), fontSize = 12.sp)
         }
         Spacer(Modifier.height(12.dp))
+        if (selectedTab == 2) {
         Button(onClick = { adminDialog = true; adminPassword = ""; adminError = "" }, modifier = Modifier.fillMaxWidth()) { Text("Панель администратора") }
         if (adminDialog) {
             AlertDialog(
@@ -401,8 +442,29 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 }
             }
         }
+        }
+        if (selectedTab == 1) {
         Spacer(Modifier.height(16.dp))
-        Text("Сообщения", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text("Контакты", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Добавить контакт", fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(value = contactIdInput, onValueChange = { contactIdInput = it.filter { ch -> ch.isLetterOrDigit() }.take(32) }, modifier = Modifier.fillMaxWidth(), label = { Text("Nexter ID") }, singleLine = true)
+                Button(onClick = {
+                    val match = trustedContacts.firstOrNull { it.nexorId.equals(contactIdInput.trim(), ignoreCase = true) }
+                    if (match != null) { contactCandidate = match; contactBundleDraft = match.encode(); contactTrustMessage = "Контакт найден среди уже проверенных на этом устройстве." }
+                    else contactLookupMessage = "Поиск по ID через общий каталог пока не подключён. Для нового контакта импортируй его публичный набор и сверь отпечаток."
+                }, enabled = contactIdInput.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Найти по Nexter ID") }
+                if (contactLookupMessage.isNotBlank()) Text(contactLookupMessage, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                OutlinedButton(onClick = {
+                    val invite = "nexter://invite?from=$userId"
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Приглашаю тебя в Nexter Messenger! Мой Nexter ID: $userId\\nПриглашение: $invite"); addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                    appContext.startActivity(Intent.createChooser(shareIntent, "Пригласить в Nexter").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }, modifier = Modifier.fillMaxWidth()) { Text("Пригласить по ссылке") }
+                Text("Ссылка открывает Nexter Messenger и передаёт мой ID. Автоматический поиск профиля и получение ключей через серверный каталог пока не реализованы.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         Spacer(Modifier.height(8.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
@@ -533,6 +595,8 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 }
             )
         }
+        }
+        if (selectedTab == 0) {
         Spacer(Modifier.height(16.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
@@ -830,6 +894,8 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 Text("Важно: прямой P2P может раскрыть сетевой адрес собеседнику. Если собеседник офлайн, сообщение останется только на устройстве отправителя до повторной отправки. Не отправляй секреты через тестовую сборку.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
             }
         }
+        }
+        if (selectedTab == 2) {
         Spacer(Modifier.height(16.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
@@ -902,6 +968,8 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             fontSize = 12.sp
         )
+        }
+    }
     }
 }
 
