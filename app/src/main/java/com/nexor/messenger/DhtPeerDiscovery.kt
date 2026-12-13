@@ -120,8 +120,6 @@ class DhtPeerDiscovery(context: Context) : AutoCloseable {
         return node.publishValue(
             loadOrCreateNodeKey(),
             encryptedSignalJson.toByteArray(Charsets.UTF_8),
-            Optional.empty<String>(),
-            Optional.empty<org.peergos.cbor.Cborable>(),
             sequence,
             SIGNAL_TTL_HOURS
         ).get(35, TimeUnit.SECONDS)
@@ -131,7 +129,7 @@ class DhtPeerDiscovery(context: Context) : AutoCloseable {
     fun resolveSignal(peerId: String): String? {
         require(peerId.isNotBlank()) { "Peer ID is required." }
         val node = embedded ?: throw IllegalStateException("DHT-узел ещё не запущен.")
-        val publisher = Multihash.deserialize(PeerId.fromBase58(peerId).getBytes())
+        val publisher = Multihash.deserialize(PeerId.fromBase58(peerId).bytes)
         val record = node.resolveRecords(publisher, 1).maxByOrNull { it.sequence } ?: return null
         return String(record.value, Charsets.UTF_8).takeIf { it.isNotBlank() && it.length <= MAX_SIGNAL_BYTES }
     }
