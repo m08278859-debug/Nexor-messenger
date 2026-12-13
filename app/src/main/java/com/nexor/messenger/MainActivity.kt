@@ -174,6 +174,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var contactCandidate by remember { mutableStateOf<ContactIdentityBundle?>(null) }
     var contactTrustMessage by remember { mutableStateOf("") }
     var pendingKeyChange by remember { mutableStateOf<ContactIdentityBundle?>(null) }
+    var trustedContacts by remember { mutableStateOf<List<ContactIdentityBundle>>(emptyList()) }
     var localIdentityBundleJson by remember { mutableStateOf("") }
     var localIdentityStatus by remember { mutableStateOf("") }
     var signalingUrl by remember { mutableStateOf(DEFAULT_SIGNALING_URL) }
@@ -192,6 +193,9 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val appContext = LocalContext.current.applicationContext
     val coroutineScope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        trustedContacts = withContext(Dispatchers.IO) { trustedContactStore.listAll() }
+    }
     fun sendTextNow(text: String) {
         val session = p2pSession ?: return
         chatDraft = ""
@@ -402,9 +406,29 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         Spacer(Modifier.height(8.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
-                Text("Пока здесь тихо", fontWeight = FontWeight.SemiBold)
+                Text("Проверенные контакты", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
-                Text("Подключи проверенный контакт в блоке P2P ниже. Сигналинг помогает устройствам договориться о соединении, но не хранит переписку.")
+                if (trustedContacts.isEmpty()) {
+                    Text("Пока нет сохранённых контактов. Добавь публичный набор ниже и сверь отпечаток через другой канал.")
+                } else {
+                    trustedContacts.forEach { contact ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(contact.nexorId, fontWeight = FontWeight.Medium)
+                                Text(contact.fingerprint().take(16) + "…", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                            }
+                            TextButton(onClick = {
+                                contactCandidate = contact
+                                contactBundleDraft = contact.encode()
+                                contactFingerprintInput = ""
+                                contactTrustMessage = "Выбран сохранённый контакт. Его ключ уже хранится как проверенный на этом устройстве."
+                            }) { Text("Выбрать") }
+                        }
+                    }
+                }
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -464,6 +488,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                     }
                                     else -> {
                                         trustedContactStore.saveAfterFingerprintConfirmation(candidate, contactFingerprintInput)
+                                        trustedContacts = (trustedContacts.filterNot { it.nexorId == candidate.nexorId } + candidate).sortedBy { it.nexorId }
                                         contactTrustMessage = "Контакт сохранён как проверенный на этом устройстве."
                                     }
                                 }
@@ -494,6 +519,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                 trustedContactStore.saveAfterFingerprintConfirmation(
                                     candidate, contactFingerprintInput, explicitlyConfirmedKeyChange = true
                                 )
+                                trustedContacts = (trustedContacts.filterNot { it.nexorId == candidate.nexorId } + candidate).sortedBy { it.nexorId }
                                 contactTrustMessage = "Новый ключ сохранён после явного подтверждения."
                             } catch (error: Exception) {
                                 contactTrustMessage = error.message ?: "Не удалось обновить ключ."
