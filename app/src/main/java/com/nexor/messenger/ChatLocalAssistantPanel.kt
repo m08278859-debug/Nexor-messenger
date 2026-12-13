@@ -13,8 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.google.mlkit.genai.prompt.Generation
-import com.google.mlkit.genai.prompt.FeatureStatus
-import com.google.mlkit.genai.prompt.DownloadStatus
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.common.DownloadStatus
 
 /**
  * Explicitly user-triggered, on-device extractive chat analysis.
@@ -162,7 +162,7 @@ fun ChatLocalAssistantPanel(conversationId: String, appContext: Context) {
                                     $prompt
                                 """.trimIndent()
                                 val response = if (modelAvailable) {
-                                    model.generateContent(fullPrompt).text
+                                    model.generateContent(fullPrompt).candidates.firstOrNull()?.text
                                         ?.takeIf { it.isNotBlank() }
                                         ?: "Модель не вернула текстовый ответ."
                                 } else {
