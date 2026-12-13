@@ -50,6 +50,10 @@ dependencies {
 
     // Reviewed cryptographic primitives; HPKE X25519 + HKDF-SHA256 + AES-256-GCM.
     implementation("com.google.crypto.tink:tink-android:1.24.0")
+
+    // WebRTC peer-to-peer data channels and WebSocket signaling transport.
+    implementation("io.github.webrtc-sdk:android:150.7871.10")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
