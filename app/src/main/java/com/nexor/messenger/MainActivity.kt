@@ -211,6 +211,26 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var attachmentToSave by remember { mutableStateOf<ChatAttachment?>(null) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val appContext = LocalContext.current.applicationContext
+    val dhtDiscovery = remember(appContext) { DhtPeerDiscovery(appContext) }
+    var dhtStatus by remember { mutableStateOf("Запуск DHT-узла…") }
+    var dhtSearchStatus by remember { mutableStateOf("") }
+    var dhtSearchResults by remember { mutableStateOf<List<DhtPeerDiscovery.PeerResult>>(emptyList()) }
+    LaunchedEffect(userId) {
+        dhtStatus = "Подключаюсь к распределённой сети…"
+        try {
+            val peerId = withContext(Dispatchers.IO) {
+                dhtDiscovery.startAndAnnounce(userId)
+            }
+            dhtStatus = "DHT активен. Устройство опубликовано. Peer ID: " + peerId.take(18) + "…"
+        } catch (error: Exception) {
+            dhtStatus = "DHT пока недоступен: " + (error.message ?: "ошибка запуска")
+        }
+    }
+    DisposableEffect(dhtDiscovery) {
+        onDispose {
+            Thread({ dhtDiscovery.close() }, "Nexor-DHT-stop").start()
+        }
+    }
     val avatarPrefs = remember(appContext) { appContext.getSharedPreferences("nexter_profile_ui", Context.MODE_PRIVATE) }
     val profilePrefs = remember(appContext) { appContext.getSharedPreferences("nexter_profile_details", Context.MODE_PRIVATE) }
     var profileDescription by remember { mutableStateOf(profilePrefs.getString("description", "").orEmpty()) }
@@ -501,6 +521,45 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Добавить контакт", fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(value = contactIdInput, onValueChange = { contactIdInput = it.filter { ch -> ch.isLetterOrDigit() }.take(32) }, modifier = Modifier.fillMaxWidth(), label = { Text("Nexter ID (для сверки)") }, singleLine = true)
+                Text("Сеть: $dhtStatus", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
+                Button(
+                    onClick = {
+                        val queryId = contactIdInput.trim()
+                        if (queryId.length !in 6..32) {
+                            dhtSearchStatus = "Введи корректный Nexter ID."
+                        } else {
+                            dhtSearchStatus = "Ищу устройство в распределённой DHT-сети…"
+                            dhtSearchResults = emptyList()
+                            coroutineScope.launch {
+                                try {
+                                    val found = withContext(Dispatchers.IO) { dhtDiscovery.find(queryId) }
+                                    dhtSearchResults = found
+                                    dhtSearchStatus = if (found.isEmpty()) {
+                                        "В DHT пока не найдено опубликованных устройств с этим Nexter ID."
+                                    } else {
+                                        "Найдено записей устройств: ${found.size}. Это обнаружение узла, а не подтверждение личности или готовое соединение."
+                                    }
+                                } catch (error: Exception) {
+                                    dhtSearchStatus = error.message ?: "Не удалось выполнить DHT-поиск."
+                                }
+                            }
+                        }
+                    },
+                    enabled = contactIdInput.length in 6..32,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Найти устройство через DHT") }
+                if (dhtSearchStatus.isNotBlank()) Text(dhtSearchStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                dhtSearchResults.forEach { peer ->
+                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Text("Peer ID: ${peer.peerId}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (peer.hasPublicTcpAddress) "Объявлен публичный TCP-адрес. Прямое подключение ещё требует транспортной интеграции."
+                            else "Устройство найдено, но публичного TCP-адреса нет. Для мобильного NAT понадобится отдельный маршрут/relay.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        )
+                    }
+                }
                 if (contactLookupMessage.isNotBlank()) Text(contactLookupMessage, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                 OutlinedButton(onClick = {
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
