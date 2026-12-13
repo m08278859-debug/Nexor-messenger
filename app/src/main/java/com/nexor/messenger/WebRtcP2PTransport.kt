@@ -1,0 +1,192 @@
+package com.nexor.messenger
+
+import android.content.Context
+import org.json.JSONObject
+import org.webrtc.DataChannel
+import org.webrtc.IceCandidate
+import org.webrtc.MediaConstraints
+import org.webrtc.PeerConnection
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.SdpObserver
+import org.webrtc.SessionDescription
+import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentLinkedQueue
+
+/**
+ * WebRTC reliable/ordered data-channel transport.
+ * sendText accepts only an already encrypted and authenticated envelope.
+ */
+class WebRtcP2PTransport(
+    context: Context,
+    signalingUrl: String,
+    roomToken: String,
+    localPeerId: String,
+    private val initiator: Boolean,
+    private val listener: Listener,
+    stunUrls: List<String> = listOf("stun:stun.l.google.com:19302")
+) {
+    interface Listener {
+        fun onStateChanged(state: String)
+        fun onEncryptedPayload(payload: String)
+    }
+
+    private val appContext = context.applicationContext
+    private val pendingCandidates = ConcurrentLinkedQueue<IceCandidate>()
+    @Volatile private var remoteDescriptionSet = false
+    private var peerConnection: PeerConnection? = null
+    private var dataChannel: DataChannel? = null
+    @Volatile private var closed = false
+    private val signaling = P2PSignalingSocket(
+        signalingUrl, roomToken, localPeerId,
+        onSignal = ::handleSignal,
+        onState = listener::onStateChanged
+    )
+
+    init {
+        val options = PeerConnectionFactory.InitializationOptions.builder(appContext).createInitializationOptions()
+        PeerConnectionFactory.initialize(options)
+        val factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
+        val iceServers = stunUrls.map { url -> PeerConnection.IceServer.builder(url).createIceServer() }
+        val configuration = PeerConnection.RTCConfiguration(iceServers).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+        }
+        peerConnection = factory.createPeerConnection(configuration, object : PeerConnection.Observer {
+            override fun onSignalingChange(state: PeerConnection.SignalingState) {
+                listener.onStateChanged("SIGNALING_" + state.name)
+            }
+            override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+                listener.onStateChanged("ICE_" + state.name)
+            }
+            override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
+            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
+                listener.onStateChanged("ICE_GATHERING_" + state.name)
+            }
+            override fun onIceCandidate(candidate: IceCandidate) {
+                signaling.send(JSONObject().put("type", "candidate").put("sdpMid", candidate.sdpMid)
+                    .put("sdpMLineIndex", candidate.sdpMLineIndex).put("candidate", candidate.sdp))
+            }
+            override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) = Unit
+            override fun onAddStream(stream: org.webrtc.MediaStream) = Unit
+            override fun onRemoveStream(stream: org.webrtc.MediaStream) = Unit
+            override fun onDataChannel(channel: DataChannel) { attachDataChannel(channel) }
+            override fun onRenegotiationNeeded() = Unit
+            override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<org.webrtc.MediaStream>) = Unit
+        }) ?: throw IllegalStateException("Could not create WebRTC peer connection")
+
+        if (initiator) {
+            val channel = peerConnection!!.createDataChannel("nexor-chat-v1", DataChannel.Init().apply { ordered = true })
+                ?: throw IllegalStateException("Could not create WebRTC data channel")
+            attachDataChannel(channel)
+        }
+    }
+
+    fun sendText(encryptedEnvelopeJson: String): Boolean {
+        if (closed || encryptedEnvelopeJson.isBlank()) return false
+        val channel = dataChannel ?: return false
+        if (channel.state() != DataChannel.State.OPEN) return false
+        val bytes = encryptedEnvelopeJson.toByteArray(StandardCharsets.UTF_8)
+        if (bytes.size > MAX_MESSAGE_BYTES) return false
+        return channel.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), false))
+    }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        dataChannel?.unregisterObserver()
+        dataChannel?.close()
+        dataChannel?.dispose()
+        peerConnection?.close()
+        peerConnection?.dispose()
+        signaling.close()
+        listener.onStateChanged("CLOSED")
+    }
+
+    private fun attachDataChannel(channel: DataChannel) {
+        dataChannel?.unregisterObserver()
+        dataChannel = channel
+        channel.registerObserver(object : DataChannel.Observer {
+            override fun onBufferedAmountChange(previousAmount: Long) = Unit
+            override fun onStateChange() { listener.onStateChanged("DATA_CHANNEL_" + channel.state().name) }
+            override fun onMessage(buffer: DataChannel.Buffer) {
+                if (buffer.binary) {
+                    listener.onStateChanged("REJECTED_BINARY_PAYLOAD")
+                    return
+                }
+                val data = buffer.data.slice()
+                if (data.remaining() > MAX_MESSAGE_BYTES) {
+                    listener.onStateChanged("REJECTED_OVERSIZED_PAYLOAD")
+                    return
+                }
+                val bytes = ByteArray(data.remaining())
+                data.get(bytes)
+                listener.onEncryptedPayload(String(bytes, StandardCharsets.UTF_8))
+            }
+        })
+    }
+
+    private fun handleSignal(message: JSONObject) {
+        when (message.optString("type")) {
+            "peer-ready" -> if (initiator) createOffer()
+            "offer" -> {
+                val sdp = message.optString("sdp")
+                if (sdp.isNotBlank()) setRemoteDescription(SessionDescription(SessionDescription.Type.OFFER, sdp)) { createAnswer() }
+            }
+            "answer" -> {
+                val sdp = message.optString("sdp")
+                if (sdp.isNotBlank()) setRemoteDescription(SessionDescription(SessionDescription.Type.ANSWER, sdp)) {}
+            }
+            "candidate" -> {
+                val candidate = IceCandidate(message.optString("sdpMid"), message.optInt("sdpMLineIndex"), message.optString("candidate"))
+                if (remoteDescriptionSet) peerConnection?.addIceCandidate(candidate) else pendingCandidates.add(candidate)
+            }
+            "peer-left" -> listener.onStateChanged("PEER_LEFT")
+            "error" -> listener.onStateChanged("SIGNALING_" + message.optString("code", "ERROR"))
+        }
+    }
+
+    private fun createOffer() {
+        peerConnection?.createOffer(object : SdpObserver {
+            override fun onCreateSuccess(description: SessionDescription) { setLocalDescription(description, "offer") }
+            override fun onSetSuccess() = Unit
+            override fun onCreateFailure(error: String) { listener.onStateChanged("OFFER_FAILED") }
+            override fun onSetFailure(error: String) = Unit
+        }, MediaConstraints())
+    }
+
+    private fun createAnswer() {
+        peerConnection?.createAnswer(object : SdpObserver {
+            override fun onCreateSuccess(description: SessionDescription) { setLocalDescription(description, "answer") }
+            override fun onSetSuccess() = Unit
+            override fun onCreateFailure(error: String) { listener.onStateChanged("ANSWER_FAILED") }
+            override fun onSetFailure(error: String) = Unit
+        }, MediaConstraints())
+    }
+
+    private fun setLocalDescription(description: SessionDescription, type: String) {
+        peerConnection?.setLocalDescription(object : SdpObserver {
+            override fun onSetSuccess() { signaling.send(JSONObject().put("type", type).put("sdp", description.description)) }
+            override fun onSetFailure(error: String) { listener.onStateChanged("LOCAL_SDP_FAILED") }
+            override fun onCreateSuccess(description: SessionDescription) = Unit
+            override fun onCreateFailure(error: String) = Unit
+        }, description)
+    }
+
+    private fun setRemoteDescription(description: SessionDescription, afterSet: () -> Unit) {
+        peerConnection?.setRemoteDescription(object : SdpObserver {
+            override fun onSetSuccess() {
+                remoteDescriptionSet = true
+                while (true) {
+                    val candidate = pendingCandidates.poll() ?: break
+                    peerConnection?.addIceCandidate(candidate)
+                }
+                afterSet()
+            }
+            override fun onSetFailure(error: String) { listener.onStateChanged("REMOTE_SDP_FAILED") }
+            override fun onCreateSuccess(description: SessionDescription) = Unit
+            override fun onCreateFailure(error: String) = Unit
+        }, description)
+    }
+
+    companion object { private const val MAX_MESSAGE_BYTES = 256 * 1024 }
+}
