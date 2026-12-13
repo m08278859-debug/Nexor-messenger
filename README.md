@@ -9,6 +9,8 @@ Android-first peer-to-peer messenger prototype. Current app version: **0.3.0**.
 - Local profile, trusted contact records, and message history encrypted at rest with Android Keystore-backed AES-GCM keys.
 - HPKE message encryption using X25519 / HKDF-SHA256 / AES-256-GCM, with a separate ECDSA P-256 sender-signing identity.
 - Signed message envelopes binding sender, recipient, conversation, timestamp, message ID, and ciphertext.
+- Nexter ID directory: profile registration with a device-held Android Keystore proof key, public lookup by ID, and shareable invitation pages.
+- Public profile directory returns only nickname, Nexter ID, and public identity keys; private keys remain on the device. Contacts must still compare the complete SHA-256 fingerprint out-of-band before trusting a directory key.
 - Manual contact public-key import, full SHA-256 fingerprint comparison, explicit confirmation for key changes, and a local list of verified contacts.
 - WebRTC reliable/ordered data-channel messaging and a WSS signaling client.
 - A deployed Railway signaling service that forwards WebRTC offer/answer/ICE negotiation only; it is not a message mailbox.
@@ -25,7 +27,8 @@ Android-first peer-to-peer messenger prototype. Current app version: **0.3.0**.
 - No successful two-independent-device integration test has been recorded yet. Test on the same Wi-Fi and across different networks before relying on it.
 - Push notifications while the app is closed or the process is stopped are not implemented. Current notifications require an active P2P session.
 - Attachments are limited to 96 KiB; large-file chunking, resumable transfer, previews, and media galleries are not implemented.
-- Contact pairing is manual JSON import and out-of-band fingerprint comparison. QR scanning, contact discovery, and automatic invite links are not implemented.
+- The ID directory needs a Railway persistent volume mounted at `/app/data` before public registration is enabled. Without it, directory records can be lost when the service container is replaced. The current Railway production service has no volume attached yet.
+- The directory is a discovery service, not an identity authority. A successful lookup does not prove that the profile belongs to the person you expect; always compare the complete safety fingerprint through a separate trusted channel.
 - There is no offline message mailbox/store-and-forward service. An offline recipient receives a message only after both peers reconnect and the sender retries.
 - The current screen is a prototype chat flow, not yet a full multi-conversation inbox with search, avatars, and profile pages.
 - This is not the Signal Protocol / Double Ratchet. The custom signed HPKE envelope is a prototype design and has not had an independent security audit.
