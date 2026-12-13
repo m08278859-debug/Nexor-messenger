@@ -1026,7 +1026,6 @@ private fun generateRoomToken(): String {
     return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }
 
-private const val DEFAULT_SIGNALING_URL = "wss://nexor-signaling-production-11ee73a2.up.railway.app"
 
 private const val NEXOR_NOTIFICATION_CHANNEL = "nexor_messages"
 
