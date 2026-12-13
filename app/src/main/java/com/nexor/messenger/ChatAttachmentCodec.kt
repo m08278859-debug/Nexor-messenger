@@ -1,6 +1,6 @@
 package com.nexor.messenger
 
-import android.util.Base64
+import java.util.Base64
 import org.json.JSONObject
 
 data class ChatAttachment(
@@ -27,7 +27,7 @@ object ChatAttachmentCodec {
             .put("version", 1)
             .put("name", safeName)
             .put("mime", safeMime)
-            .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            .put("data", Base64.getEncoder().encodeToString(bytes))
             .toString()
     }
 
@@ -38,7 +38,7 @@ object ChatAttachmentCodec {
         val name = sanitizeFileName(json.getString("name"))
         val mime = json.getString("mime").takeIf { MIME_PATTERN.matches(it) }
             ?: "application/octet-stream"
-        val bytes = Base64.decode(json.getString("data"), Base64.NO_WRAP)
+        val bytes = Base64.getDecoder().decode(json.getString("data"))
         require(bytes.isNotEmpty() && bytes.size <= MAX_ATTACHMENT_BYTES) { "Размер вложения недопустим." }
         return ChatAttachment(name, mime, bytes)
     }
