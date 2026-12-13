@@ -18,7 +18,7 @@ android {
         versionName = "0.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val backendUrl = providers.gradleProperty("NEXTER_BACKEND_URL")
-            .orElse("https://nexter-messenger.workers.dev")
+            .orElse("https://nexter-messenger.<your-workers-subdomain>.workers.dev")
             .get()
         buildConfigField("String", "NEXTER_BACKEND_URL", "\"$backendUrl\"")
     }
