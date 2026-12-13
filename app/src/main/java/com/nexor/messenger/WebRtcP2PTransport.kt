@@ -33,6 +33,7 @@ class WebRtcP2PTransport(
 
     private val appContext = context.applicationContext
     private val pendingCandidates = ConcurrentLinkedQueue<IceCandidate>()
+    private val pendingLocalSignals = ConcurrentLinkedQueue<JSONObject>()
     @Volatile private var remoteDescriptionSet = false
     private var peerConnection: PeerConnection? = null
     private var dataChannel: DataChannel? = null
@@ -57,8 +58,15 @@ class WebRtcP2PTransport(
                 listener.onStateChanged("ICE_GATHERING_" + state.name)
             }
             override fun onIceCandidate(candidate: IceCandidate) {
-                signaling?.send(JSONObject().put("type", "candidate").put("sdpMid", candidate.sdpMid)
-                    .put("sdpMLineIndex", candidate.sdpMLineIndex).put("candidate", candidate.sdp))
+                val signal = JSONObject().put("type", "candidate").put("sdpMid", candidate.sdpMid)
+                    .put("sdpMLineIndex", candidate.sdpMLineIndex).put("candidate", candidate.sdp)
+                val activeSignaling = signaling
+                if (activeSignaling == null) {
+                    if (pendingLocalSignals.size < MAX_PENDING_LOCAL_SIGNALS) pendingLocalSignals.add(signal)
+                    else listener.onStateChanged("LOCAL_CANDIDATE_QUEUE_FULL")
+                } else {
+                    activeSignaling.send(signal)
+                }
             }
             override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) = Unit
             override fun onAddStream(stream: org.webrtc.MediaStream) = Unit
@@ -73,6 +81,10 @@ class WebRtcP2PTransport(
             onSignal = ::handleSignal,
             onState = listener::onStateChanged
         )
+        while (true) {
+            val queuedSignal = pendingLocalSignals.poll() ?: break
+            signaling?.send(queuedSignal)
+        }
 
         if (initiator) {
             val channel = peerConnection!!.createDataChannel("nexor-chat-v1", DataChannel.Init().apply { ordered = true })
@@ -192,6 +204,7 @@ class WebRtcP2PTransport(
 
     companion object {
         private const val MAX_MESSAGE_BYTES = 256 * 1024
+        private const val MAX_PENDING_LOCAL_SIGNALS = 128
         @Volatile private var factoryInstance: PeerConnectionFactory? = null
 
         private fun sharedFactory(context: Context): PeerConnectionFactory =
