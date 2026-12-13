@@ -12,8 +12,8 @@ import java.util.UUID
  */
 class P2PMessageSession(
     context: Context,
-    signalingUrl: String,
-    roomToken: String,
+    signalingUrl: String?,
+    roomToken: String?,
     localPeerId: String,
     initiator: Boolean,
     private val localUserId: String,
@@ -29,6 +29,7 @@ class P2PMessageSession(
 ) {
     interface Listener {
         fun onConnectionState(state: String)
+        fun onLocalDescription(descriptionJson: String) {}
         fun onMessageReceived(message: ReceivedMessage)
         fun onMessageRejected(reason: String)
         fun onDeliveryConfirmed(messageId: String) {}
@@ -44,6 +45,8 @@ class P2PMessageSession(
         listener = object : WebRtcP2PTransport.Listener {
             override fun onStateChanged(state: String) = listener.onConnectionState(state)
 
+            override fun onLocalDescription(descriptionJson: String) = listener.onLocalDescription(descriptionJson)
+
             override fun onEncryptedPayload(payload: String) {
                 try {
                     when (val frame = MessageWireFrameCodec.decode(payload)) {
@@ -56,6 +59,8 @@ class P2PMessageSession(
             }
         }
     )
+
+    fun applyRemoteDescription(descriptionJson: String): Boolean = transport.applyRemoteDescription(descriptionJson)
 
     /**
      * Saves locally before attempting transport. true means the local WebRTC
