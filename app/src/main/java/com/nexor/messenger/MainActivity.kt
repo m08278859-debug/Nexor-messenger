@@ -1006,6 +1006,12 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 }
                 Spacer(Modifier.height(6.dp))
                 Text("Важно: прямой P2P может раскрыть сетевой адрес собеседнику. Если собеседник офлайн, сообщение останется только на устройстве отправителя до повторной отправки. Не отправляй секреты через тестовую сборку.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Spacer(Modifier.height(14.dp))
+                ChatLocalAssistantPanel(
+                    conversationId = activeConversationId,
+                    appContext = appContext
+                )
+
             }
         }
         }
