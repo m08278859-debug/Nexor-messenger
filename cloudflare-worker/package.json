@@ -1,0 +1,11 @@
+{
+  "name": "nexter-messenger-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check src/index.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
