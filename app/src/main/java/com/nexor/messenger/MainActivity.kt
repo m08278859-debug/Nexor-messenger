@@ -908,7 +908,7 @@ private fun postIncomingNotification(context: Context, senderId: String) {
 
 private fun messageSafetyWarnings(text: String): List<String> {
     val warnings = MessageSafetyChecks.findSensitiveData(text).map { it.explanation }.toMutableList()
-    val urls = Regex("""https?://[^\\s<>()]+""", RegexOption.IGNORE_CASE).findAll(text).map { it.value }.toList()
+    val urls = Regex("""https?://[^\s<>()]+""", RegexOption.IGNORE_CASE).findAll(text).map { it.value }.toList()
     urls.forEach { url ->
         val finding = MessageSafetyChecks.inspectUrl(url)
         if (finding.shouldWarn) {
