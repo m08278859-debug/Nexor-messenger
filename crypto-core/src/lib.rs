@@ -227,6 +227,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tampered_one_time_key_bundle_is_rejected() {
+        let alice_key = [0x11; 32];
+        let bob_key = [0x22; 32];
+        let mallory_key = [0x33; 32];
+
+        let alice = create_account(&alice_key).unwrap();
+        let bob = create_account(&bob_key).unwrap();
+        let mallory = create_account(&mallory_key).unwrap();
+
+        let result = start_outbound_session(
+            &alice.encrypted_pickle,
+            &alice_key,
+            &bob.public_bundle.curve25519_identity_key,
+            &bob.public_bundle.ed25519_signing_key,
+            &bob.public_bundle.one_time_key_id,
+            &mallory.public_bundle.one_time_curve25519_key,
+            &bob.public_bundle.one_time_key_signature,
+            b"must not establish with a substituted prekey",
+        );
+
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn two_accounts_establish_and_ratchet_messages_both_ways() {
         let alice_pickle_key = [0xA1; 32];
         let bob_pickle_key = [0xB2; 32];
