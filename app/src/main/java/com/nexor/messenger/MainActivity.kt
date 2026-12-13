@@ -355,8 +355,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 NavigationBarItem(selected = selectedTab == 0, onClick = { selectedTab = 0 }, icon = { Text("💬") }, label = { Text("Чаты") })
-                NavigationBarItem(selected = selectedTab == 1, onClick = { selectedTab = 1 }, icon = { Text("👥") }, label = { Text("Контакты") })
-                NavigationBarItem(selected = selectedTab == 2, onClick = { selectedTab = 2 }, icon = { Text("👤") }, label = { Text("Профиль") })
+                NavigationBarItem(selected = selectedTab == 1, onClick = { selectedTab = 1 }, icon = { Text("👤") }, label = { Text("Профиль") })
             }
         }
     ) { innerPadding ->
@@ -379,7 +378,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             Text("0.4.0", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), fontSize = 12.sp)
         }
         Spacer(Modifier.height(12.dp))
-        if (selectedTab == 2) {
+        if (selectedTab == 1) {
         Button(onClick = { adminDialog = true; adminPassword = ""; adminError = "" }, modifier = Modifier.fillMaxWidth()) { Text("Панель администратора") }
         if (adminDialog) {
             AlertDialog(
@@ -529,16 +528,17 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 }, enabled = contactIdInput.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Найти по Nexter ID") }
                 if (contactLookupMessage.isNotBlank()) Text(contactLookupMessage, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                 OutlinedButton(onClick = {
-                    val invite = "${NexterDirectoryClient.BASE_URL}/invite/$userId"
-                    val deepLink = "nexter://invite?from=$userId"
+                    val inviteCode = UUID.randomUUID().toString().replace("-", "")
+                    val invite = "${NexterDirectoryClient.BASE_URL}/invite/$userId?code=$inviteCode"
+                    val deepLink = "nexter://invite?from=$userId&code=$inviteCode"
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, "Приглашаю тебя в Nexter Messenger!\\nМой Nexter ID: $userId\\nСсылка-приглашение: $invite\\nЕсли ссылка не откроется автоматически: $deepLink")
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     appContext.startActivity(Intent.createChooser(shareIntent, "Пригласить в Nexter").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }, modifier = Modifier.fillMaxWidth()) { Text("Пригласить по ссылке") }
-                Text("Ссылка открывает страницу приглашения. Она передаёт Nexter ID в приложение; после этого нужно найти профиль и отдельно сверить отпечаток ключа.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
+                }, modifier = Modifier.fillMaxWidth()) { Text("Создать отдельное приглашение") }
+                Text("Каждое нажатие создаёт новую ссылку. Она передаёт Nexter ID приглашающего; перед сохранением контакта всё равно нужно сверить отпечаток ключа.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -673,7 +673,19 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             )
         }
         }
-        if (selectedTab == 0) {
+        if (selectedTab == 0 && trustedContacts.isEmpty()) {
+        Spacer(Modifier.height(16.dp))
+        Text("Чаты", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("💬", fontSize = 34.sp)
+                Text("Пока здесь пусто", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text("Добавь контакт в разделе «Профиль», и здесь появятся твои чаты.", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f))
+            }
+        }
+        }
+        if (selectedTab == 0 && trustedContacts.isNotEmpty()) {
         Spacer(Modifier.height(16.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
@@ -699,7 +711,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 OutlinedButton(
                     onClick = { roomToken = generateRoomToken() },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Создать одноразовое приглашение") }
+                ) { Text("Создать код P2P-сеанса") }
                 if (roomToken.isNotBlank()) {
                     SelectionContainer {
                         Text("Код для второго устройства: $roomToken", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
@@ -710,123 +722,6 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Я создаю соединение", modifier = Modifier.weight(1f))
                     Switch(checked = initiator, onCheckedChange = { initiator = it })
-                }
-                OutlinedButton(
-                    onClick = {
-                        val bytes = ByteArray(32)
-                        SecureRandom().nextBytes(bytes)
-                        roomToken = bytes.joinToString("") { "%02x".format(it) }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Создать новый токен-приглашение") }
-                Text("Создатель включает переключатель, второй участник выключает. Передавайте токен только нужному контакту.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = {
-                        val candidate = contactCandidate
-                        if (candidate == null) {
-                            p2pError = "Сначала импортируй и проверь набор контакта."
-                        } else if (!signalingUrl.startsWith("wss://") ||
-                            !roomToken.matches(Regex("[A-Fa-f0-9]{32,64}"))) {
-                            p2pError = "Нужен корректный WSS-адрес и токен из 32–64 шестнадцатеричных символов."
-                        } else {
-                            coroutineScope.launch {
-                                p2pError = ""
-                                p2pStatus = "Проверяю контакт и запускаю WebRTC…"
-                                try {
-                                    p2pSession?.close()
-                                    p2pSession = null
-                                    val result = withContext(Dispatchers.IO) {
-                                        val trusted = trustedContactStore.find(candidate.nexorId)
-                                        require(trusted != null && trusted.sameIdentityAs(candidate)) {
-                                            "Этот контакт ещё не сохранён как проверенный. Сверь отпечаток."
-                                        }
-                                        val conversationId = stableConversationId(userId, candidate.nexorId)
-                                        val encryptionIdentity = MessageCryptoIdentityStore(appContext).loadOrCreate()
-                                        val signingIdentity = MessageSigningIdentityStore(appContext).loadOrCreate()
-                                        val history = EncryptedMessageHistoryStore(appContext)
-                                        val session = P2PMessageSession(
-                                            context = appContext,
-                                            signalingUrl = signalingUrl,
-                                            roomToken = roomToken,
-                                            localPeerId = UUID.randomUUID().toString().replace("-", "").take(16),
-                                            initiator = initiator,
-                                            localUserId = userId,
-                                            remoteUserId = candidate.nexorId,
-                                            conversationId = conversationId,
-                                            localEncryptionIdentity = encryptionIdentity,
-                                            localSigningIdentity = signingIdentity,
-                                            remoteEncryptionPublicKeyJson = trusted.encryptionPublicKeyJson,
-                                            trustedRemoteSigningPublicKeyJson = trusted.signingPublicKeyJson,
-                                            replayGuard = SharedPreferencesMessageReplayGuard(appContext),
-                                            historyStore = history,
-                                            listener = object : P2PMessageSession.Listener {
-                                                override fun onConnectionState(state: String) {
-                                                    mainHandler.post {
-                                                        p2pStatus = state
-                                                        if (state == "DATA_CHANNEL_OPEN") {
-                                                            p2pSession?.let { active ->
-                                                                coroutineScope.launch {
-                                                                    withContext(Dispatchers.IO) { active.retryPending() }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                override fun onMessageReceived(message: ReceivedMessage) {
-                                                    mainHandler.post {
-                                                        postIncomingNotification(appContext, message.senderId)
-                                                        coroutineScope.launch {
-                                                            val records = withContext(Dispatchers.IO) {
-                                                                history.readConversation(conversationId)
-                                                            }
-                                                            chatLines = formatChatHistory(records)
-                                                        }
-                                                    }
-                                                }
-                                                override fun onMessageRejected(reason: String) {
-                                                    mainHandler.post { p2pError = "Сообщение отклонено: $reason" }
-                                                }
-                                                override fun onDeliveryConfirmed(messageId: String) {
-                                                    mainHandler.post {
-                                                        coroutineScope.launch {
-                                                            val records = withContext(Dispatchers.IO) {
-                                                                history.readConversation(conversationId)
-                                                            }
-                                                            chatLines = formatChatHistory(records)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        )
-                                        Triple(session, conversationId, history.readConversation(conversationId))
-                                    }
-                                    p2pSession = result.first
-                                    activeConversationId = result.second
-                                    chatLines = formatChatHistory(result.third)
-                                    if (p2pStatus != "DATA_CHANNEL_OPEN") p2pStatus = "Сессия создана; ожидаю соединения"
-                                    if (p2pStatus == "DATA_CHANNEL_OPEN") {
-                                        withContext(Dispatchers.IO) { result.first.retryPending() }
-                                    }
-                                } catch (error: Exception) {
-                                    p2pStatus = "Не подключено"
-                                    p2pError = error.message ?: "Не удалось создать P2P-сессию."
-                                }
-                            }
-                        }
-                    },
-                    enabled = p2pSession == null,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Подключиться к контакту") }
-                if (p2pSession != null) {
-                    OutlinedButton(
-                        onClick = {
-                            p2pSession?.close()
-                            p2pSession = null
-                            p2pStatus = "Отключено"
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Отключиться") }
                 }
                 Spacer(Modifier.height(6.dp))
                 Text("Состояние: $p2pStatus", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
@@ -972,7 +867,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             }
         }
         }
-        if (selectedTab == 2) {
+        if (selectedTab == 1) {
         Spacer(Modifier.height(16.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
