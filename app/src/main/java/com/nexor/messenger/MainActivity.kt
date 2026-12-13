@@ -526,36 +526,104 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 if (p2pError.isNotBlank()) Text(p2pError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 if (p2pSession != null) {
                     Spacer(Modifier.height(10.dp))
-                    chatLines.takeLast(30).forEach { line ->
-                        Text(line, fontSize = 12.sp, modifier = Modifier.padding(vertical = 2.dp))
-                    }
-                    OutlinedTextField(
-                        value = chatDraft,
-                        onValueChange = { chatDraft = it.take(8_000) },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Сообщение") },
-                        minLines = 2
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = {
-                            val text = chatDraft.trim()
-                            val session = p2pSession
-                            if (session != null && text.isNotEmpty()) {
-                                chatDraft = ""
-                                coroutineScope.launch {
-                                    try {
-                                        val accepted = withContext(Dispatchers.IO) { session.send(text) }
-                                        chatLines = chatLines + if (accepted) "Я: $text · ожидает подтверждения" else "Я: $text · сохранено, ожидает соединения"
-                                    } catch (error: Exception) {
-                                        p2pError = error.message ?: "Не удалось сохранить сообщение."
+                    if (chatLines.isEmpty()) {
+                        Box(
+                            Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "Сообщений пока нет. Напиши первым!",
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                fontSize = 13.sp
+                            )
+                        }
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(min = 80.dp, max = 360.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            chatLines.takeLast(60).forEach { line ->
+                                val outgoing = line.startsWith("Я:")
+                                val statusOnly = line.startsWith("✓ Доставлено:")
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start
+                                ) {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(if (statusOnly) 0.72f else 0.86f),
+                                        shape = RoundedCornerShape(
+                                            topStart = 16.dp,
+                                            topEnd = 16.dp,
+                                            bottomStart = if (outgoing) 16.dp else 4.dp,
+                                            bottomEnd = if (outgoing) 4.dp else 16.dp
+                                        ),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = when {
+                                                statusOnly -> MaterialTheme.colorScheme.surfaceVariant
+                                                outgoing -> MaterialTheme.colorScheme.primaryContainer
+                                                else -> MaterialTheme.colorScheme.surfaceVariant
+                                            }
+                                        )
+                                    ) {
+                                        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                                            Text(
+                                                line,
+                                                fontSize = 14.sp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (outgoing && !statusOnly) {
+                                                Text(
+                                                    when {
+                                                        line.contains("доставлено", ignoreCase = true) -> "✓✓ Доставлено"
+                                                        line.contains("ожидает отправки", ignoreCase = true) -> "◷ Ожидает отправки"
+                                                        else -> "✓ Отправлено · ждём подтверждения"
+                                                    },
+                                                    modifier = Modifier.align(Alignment.End).padding(top = 3.dp),
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        },
-                        enabled = chatDraft.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Отправить") }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = chatDraft,
+                            onValueChange = { chatDraft = it.take(8_000) },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("Сообщение…") },
+                            maxLines = 4,
+                            shape = RoundedCornerShape(24.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                val text = chatDraft.trim()
+                                val session = p2pSession
+                                if (session != null && text.isNotEmpty()) {
+                                    chatDraft = ""
+                                    coroutineScope.launch {
+                                        try {
+                                            val accepted = withContext(Dispatchers.IO) { session.send(text) }
+                                            chatLines = chatLines + if (accepted) "Я: $text · ожидает подтверждения" else "Я: $text · сохранено, ожидает соединения"
+                                        } catch (error: Exception) {
+                                            p2pError = error.message ?: "Не удалось сохранить сообщение."
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = chatDraft.isNotBlank(),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                            shape = RoundedCornerShape(20.dp)
+                        ) { Text("➤") }
+                    }
                     OutlinedButton(
                         onClick = {
                             val session = p2pSession
