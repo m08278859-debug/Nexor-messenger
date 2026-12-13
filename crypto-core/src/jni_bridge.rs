@@ -43,7 +43,10 @@ fn invoke(operation: &str, request: Value, key: &[u8; 32]) -> Result<Value, Stri
                 field(&request, "account_pickle")?,
                 key,
                 field(&request, "recipient_curve25519_identity_key")?,
+                field(&request, "recipient_ed25519_signing_key")?,
+                field(&request, "recipient_one_time_key_id")?,
                 field(&request, "recipient_one_time_key")?,
+                field(&request, "recipient_one_time_key_signature")?,
                 field(&request, "plaintext")?.as_bytes(),
             )?;
             serde_json::to_value(result).map_err(|e| e.to_string())
