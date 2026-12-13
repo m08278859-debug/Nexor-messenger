@@ -2,7 +2,7 @@ name: Android build
 
 on:
   push:
-    branches: [ "main", "feature/e2ee-message-core" ]
+    branches: [ "main", "feature/e2ee-message-core", "feature/nexter-ui-refresh" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
