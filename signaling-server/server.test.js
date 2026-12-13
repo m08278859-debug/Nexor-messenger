@@ -17,10 +17,10 @@ async function freePort() {
   return port;
 }
 
-async function startServer(dataFile) {
+async function startServer(dataFile, storageReady = true) {
   const port = await freePort();
   const child = spawn(process.execPath, [serverFile], {
-    env: { ...process.env, PORT: String(port), DIRECTORY_DATA_FILE: dataFile, DIRECTORY_STORAGE_READY: "true" },
+    env: { ...process.env, PORT: String(port), DIRECTORY_DATA_FILE: dataFile, DIRECTORY_STORAGE_READY: String(storageReady) },
     stdio: ["ignore", "pipe", "pipe"]
   });
   const base = `http://127.0.0.1:${port}`;
@@ -100,6 +100,17 @@ test("directory registration requires device proof, supports lookup and persists
     const invite = await fetch(running.base + "/invite/" + id);
     assert.equal(invite.status, 200);
     assert.match(await invite.text(), /nexter:\/\/invite\?from=A1B2C3D4E5F6/);
+
+    const impostor = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const impostorPublic = impostor.publicKey.export({ type: "spki", format: "der" }).toString("base64");
+    const takeoverChallengeResponse = await post(running.base, "/v1/directory/challenge", { nexterId: id });
+    const takeoverChallenge = await takeoverChallengeResponse.json();
+    const takeoverSignature = crypto.sign("sha256", Buffer.from(takeoverChallenge.challenge), impostor.privateKey).toString("base64");
+    const takeover = await post(running.base, "/v1/directory/register", {
+      nexterId: id, nickname: "Impostor", identityBundle: bundle,
+      ownerPublicKey: impostorPublic, challengeId: takeoverChallenge.challengeId, signature: takeoverSignature
+    });
+    assert.equal(takeover.status, 409, "a different device proof key must not take over a registered ID");
   } finally {
     await stopServer(running.child);
   }
@@ -108,6 +119,35 @@ test("directory registration requires device proof, supports lookup and persists
   try {
     const lookup = await fetch(running.base + "/v1/directory/profile/" + id);
     assert.equal(lookup.status, 200, "registered profile should survive process restart");
+  } finally {
+    await stopServer(running.child);
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+
+
+test("directory refuses registration until persistent storage is enabled", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nexter-directory-locked-"));
+  const dataFile = path.join(directory, "directory.json");
+  const id = "ABCDEF123456";
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const ownerPublicKey = publicKey.export({ type: "spki", format: "der" }).toString("base64");
+  const bundle = JSON.stringify({
+    version: 1, nexorId: id,
+    encryptionPublicKey: "x".repeat(64), signingPublicKey: "y".repeat(64)
+  });
+  const running = await startServer(dataFile, false);
+  try {
+    const challengeResponse = await post(running.base, "/v1/directory/challenge", { nexterId: id });
+    const challenge = await challengeResponse.json();
+    const signature = crypto.sign("sha256", Buffer.from(challenge.challenge), privateKey).toString("base64");
+    const response = await post(running.base, "/v1/directory/register", {
+      nexterId: id, nickname: "Nexter", identityBundle: bundle,
+      ownerPublicKey, challengeId: challenge.challengeId, signature
+    });
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).error, "DIRECTORY_STORAGE_NOT_CONFIGURED");
   } finally {
     await stopServer(running.child);
     fs.rmSync(directory, { recursive: true, force: true });
