@@ -498,7 +498,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             Column(Modifier.padding(18.dp)) {
                 Text("Мой ключевой набор", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
-                Text("Создай постоянные ключи этого устройства и передай публичный набор собеседнику. Приватные ключи остаются в Android Keystore и не входят в этот текст.")
+                Text("Создай публичный набор устройства. Он включает ключи профиля и предварительный ключ Olm; приватные ключи не экспортируются. Переписка пока ещё не переведена полностью на Olm.")
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = {
@@ -508,10 +508,12 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                 val bundle = withContext(Dispatchers.IO) {
                                     val encryption = MessageCryptoIdentityStore(appContext).loadOrCreate()
                                     val signing = MessageSigningIdentityStore(appContext).loadOrCreate()
+                                    val olmPublicBundle = VodozemacCryptoCore(appContext).localPublicBundle()
                                     ContactIdentityBundle(
                                         nexorId = userId,
                                         encryptionPublicKeyJson = encryption.exportPublicKey(),
-                                        signingPublicKeyJson = signing.exportPublicKey()
+                                        signingPublicKeyJson = signing.exportPublicKey(),
+                                        olmPublicBundleJson = olmPublicBundle.toString()
                                     )
                                 }
                                 localIdentityBundleJson = bundle.encode()
