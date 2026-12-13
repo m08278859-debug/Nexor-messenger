@@ -34,9 +34,10 @@ class P2PMessageSession(
     private val remoteOlmBundle = JSONObject(remoteOlmPublicBundleJson)
     private val remoteCurve25519IdentityKey =
         remoteOlmBundle.getString("curve25519_identity_key")
+    private val restoredHandshake = sessionStore.loadPendingHandshake(conversationId)
     @Volatile private var olmSessionId: String? =
-        sessionStore.loadConversationSession(conversationId)
-    @Volatile private var pendingFirstFrame: String? = null
+        restoredHandshake?.sessionId ?: sessionStore.loadConversationSession(conversationId)
+    @Volatile private var pendingFirstFrame: String? = restoredHandshake?.frame
     private val transport = WebRtcP2PTransport(
         context = context,
         initiator = initiator,
@@ -118,16 +119,20 @@ class P2PMessageSession(
                 .toString()
         )
         val sessionId = started.getString("session_id")
-        sessionStore.bindConversationSession(conversationId, sessionId)
+        val firstFrame = MessageWireFrameCodec.encodeOlm(started.getJSONObject("first_message"))
+        sessionStore.savePendingHandshake(conversationId, sessionId, firstFrame)
         olmSessionId = sessionId
-        pendingFirstFrame = MessageWireFrameCodec.encodeOlm(started.getJSONObject("first_message"))
+        pendingFirstFrame = firstFrame
         flushPendingFirstFrame()
     }
 
     @Synchronized
     private fun flushPendingFirstFrame() {
         val frame = pendingFirstFrame ?: return
-        if (transport.sendText(frame)) pendingFirstFrame = null
+        if (transport.sendText(frame)) {
+            pendingFirstFrame = null
+            sessionStore.clearPendingHandshake(conversationId)
+        }
     }
 
     @Synchronized
@@ -160,6 +165,7 @@ class P2PMessageSession(
             val accepted = olm.acceptFirstMessage(remoteCurve25519IdentityKey, message)
             val newSessionId = accepted.getString("session_id")
             sessionStore.bindConversationSession(conversationId, newSessionId)
+            sessionStore.clearPendingHandshake(conversationId)
             olmSessionId = newSessionId
             accepted.getString("plaintext_utf8")
         } else {
