@@ -722,9 +722,43 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         }
         if (selectedTab == 0 && trustedContacts.isNotEmpty()) {
         Spacer(Modifier.height(16.dp))
+        Text("Все чаты", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(12.dp)) {
+                trustedContacts.forEach { contact ->
+                    val conversationId = stableConversationId(userId, contact.nexorId)
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            activeConversationId = conversationId
+                            coroutineScope.launch {
+                                chatLines = withContext(Dispatchers.IO) {
+                                    formatChatHistory(EncryptedMessageHistoryStore(appContext).readConversation(conversationId))
+                                }
+                            }
+                        }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                            Text(contact.nexorId.take(1), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(contact.nexorId, fontWeight = FontWeight.SemiBold)
+                            Text(if (activeConversationId == conversationId) "Выбранный чат" else "Открыть переписку", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
+                        }
+                        Text("›", fontSize = 24.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    if (contact != trustedContacts.last()) Divider()
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
                 Text("P2P-переписка", fontWeight = FontWeight.SemiBold)
+                if (activeConversationId.isNotBlank()) {
+                    Text("Выбранный чат: " + trustedContacts.firstOrNull { stableConversationId(userId, it.nexorId) == activeConversationId }?.nexorId.orEmpty(), fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                }
                 Spacer(Modifier.height(6.dp))
                 Text("Сигналинг Nexor уже настроен. Адрес можно оставить стандартным или заменить своим WSS-сервером. Сервер помогает устройствам установить P2P-соединение и не пересылает текст переписки.")
                 Spacer(Modifier.height(8.dp))
