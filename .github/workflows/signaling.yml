@@ -22,3 +22,16 @@ jobs:
           node-version: "20"
       - name: Check signaling server syntax
         run: node --check signaling-server/server.js
+      - name: Smoke-test health endpoint
+        run: |
+          PORT=18765 node signaling-server/server.js > /tmp/nexor-signaling.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:18765/health | grep -q '"status":"ok"'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/nexor-signaling.log
+          exit 1
