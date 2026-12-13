@@ -4,7 +4,6 @@
 //! bridge, encrypted persistence, and two-device interoperability tests are complete.
 //! Never pass plaintext or pickle keys to a signaling or discovery service.
 
-use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
 use vodozemac::olm::{
     Account, AccountPickle, Message, OlmMessage, PreKeyMessage, Session, SessionConfig,
@@ -227,14 +226,16 @@ mod tests {
 
         assert_eq!(bob_received.plaintext, b"hello from Alice");
 
+        let bob_reply = encrypt_message(
+            &bob_received.encrypted_session_pickle,
+            &bob_pickle_key,
+            b"hello from Bob",
+        ).unwrap();
+
         let (alice_session_after_first, alice_plaintext) = decrypt_message(
             &first.encrypted_session_pickle,
             &alice_pickle_key,
-            &encrypt_message(
-                &bob_received.encrypted_session_pickle,
-                &bob_pickle_key,
-                b"hello from Bob",
-            ).unwrap().message,
+            &bob_reply.message,
         ).unwrap();
         assert_eq!(alice_plaintext, b"hello from Bob");
 
@@ -243,16 +244,25 @@ mod tests {
             &alice_pickle_key,
             b"ratchet continues",
         ).unwrap();
+
         let (bob_session_after_reply, bob_plaintext) = decrypt_message(
-            &encrypt_message(
-                &bob_received.encrypted_session_pickle,
-                &bob_pickle_key,
-                b"intermediate",
-            ).unwrap().encrypted_session_pickle,
+            &bob_reply.encrypted_session_pickle,
             &bob_pickle_key,
             &alice_reply.message,
-        ).unwrap_err_or_placeholder();
+        ).unwrap();
+        assert_eq!(bob_plaintext, b"ratchet continues");
 
-        let _ = (bob_session_after_reply, bob_plaintext);
+        // A further round-trip confirms that both updated ratchet states remain usable.
+        let bob_follow_up = encrypt_message(
+            &bob_session_after_reply,
+            &bob_pickle_key,
+            b"state persisted",
+        ).unwrap();
+        let (_, alice_follow_up) = decrypt_message(
+            &alice_reply.encrypted_session_pickle,
+            &alice_pickle_key,
+            &bob_follow_up.message,
+        ).unwrap();
+        assert_eq!(alice_follow_up, b"state persisted");
     }
 }
