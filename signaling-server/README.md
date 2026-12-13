@@ -1,6 +1,20 @@
-# Nexor P2P signaling service
+# Nexor signaling and public ID directory
 
-This small WebSocket service only exchanges WebRTC offer/answer/ICE negotiation messages. It does not accept chat messages, store message history, or receive private keys.
+This service exchanges WebRTC offer/answer/ICE negotiation messages and hosts a small public Nexter ID directory. It does not accept chat messages, store message history, or receive private identity keys.
+
+## Nexter ID directory
+
+- `POST /v1/directory/challenge` issues a short-lived one-time challenge.
+- `POST /v1/directory/register` registers or updates a profile only after an ECDSA P-256 proof signed by a device key held in Android Keystore.
+- `GET /v1/directory/profile/{NEXTER_ID}` returns the public nickname and public HPKE/signing identity bundle.
+- Registration is rate-limited; IDs are first-claim and subsequent updates require the same device proof key.
+- `GET /invite/{NEXTER_ID}` renders a shareable invitation page that opens the app through its `nexter://` deep link.
+- Only nickname, Nexter ID, public keys and timestamps are stored. No private keys, messages, phone numbers, or email addresses are accepted.
+- Contacts must still compare the complete safety fingerprint out-of-band before trusting a directory key.
+
+## Persistent storage
+
+Set `DIRECTORY_DATA_FILE=/app/data/directory.json` and mount a Railway persistent volume at `/app/data`. Without that persistent volume, directory registrations may be lost when Railway replaces the container. Do not treat the directory as ready for public registration until the volume is mounted and a restart-persistence test passes.
 
 ## Protocol
 - A client joins with a random 128-bit-or-stronger hex room token and a temporary peer ID.
