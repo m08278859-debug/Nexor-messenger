@@ -40,7 +40,8 @@ class MainActivity : ComponentActivity() {
                         profileUnreadable = unreadable,
                         onSaveProfile = store::save,
                         onResetProfile = store::clear,
-                        adminStore = AdminCredentialStore(applicationContext)
+                        adminStore = AdminCredentialStore(applicationContext),
+                        trustedContactStore = TrustedContactStore(applicationContext)
                     )
                 }
             }
@@ -69,7 +70,8 @@ private fun NexorApp(
     profileUnreadable: Boolean,
     onSaveProfile: (UserProfile) -> Unit,
     onResetProfile: () -> Unit,
-    adminStore: AdminCredentialStore
+    adminStore: AdminCredentialStore,
+    trustedContactStore: TrustedContactStore
 ) {
     var nickname by remember { mutableStateOf(initialProfile?.nickname.orEmpty()) }
     var userId by remember { mutableStateOf(initialProfile?.userId.orEmpty()) }
@@ -124,7 +126,7 @@ private fun NexorApp(
             )
         }
     } else {
-        HomeScreen(nickname, userId, adminStore) {
+        HomeScreen(nickname, userId, adminStore, trustedContactStore) {
             onResetProfile()
             nickname = ""
             userId = ""
@@ -134,7 +136,7 @@ private fun NexorApp(
 }
 
 @Composable
-private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCredentialStore, onReset: () -> Unit) {
+private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCredentialStore, trustedContactStore: TrustedContactStore, onReset: () -> Unit) {
     var adminDialog by remember { mutableStateOf(false) }
     var adminPassword by remember { mutableStateOf("") }
     var adminError by remember { mutableStateOf("") }
@@ -142,6 +144,11 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var safetyDraft by remember { mutableStateOf("") }
     var safetyReport by remember { mutableStateOf<List<String>?>(null) }
     var transparencyExpanded by remember { mutableStateOf(false) }
+    var contactBundleDraft by remember { mutableStateOf("") }
+    var contactFingerprintInput by remember { mutableStateOf("") }
+    var contactCandidate by remember { mutableStateOf<ContactIdentityBundle?>(null) }
+    var contactTrustMessage by remember { mutableStateOf("") }
+    var pendingKeyChange by remember { mutableStateOf<ContactIdentityBundle?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -207,6 +214,106 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         Spacer(Modifier.height(16.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
+                Text("Проверка ключа контакта", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("Вставь набор публичных ключей контакта. Сверь полный отпечаток с человеком через другой доверенный канал. Сам по себе QR или текстовый набор ещё не доказывает личность.")
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = contactBundleDraft,
+                    onValueChange = { contactBundleDraft = it.take(32_768); contactCandidate = null; contactTrustMessage = "" },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Набор контакта (JSON)") },
+                    minLines = 3
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        try {
+                            contactCandidate = ContactIdentityBundle.decode(contactBundleDraft.trim())
+                            contactFingerprintInput = ""
+                            contactTrustMessage = "Набор прочитан. Теперь сравни отпечаток ниже с контактом."
+                        } catch (error: Exception) {
+                            contactCandidate = null
+                            contactTrustMessage = "Не удалось прочитать набор: ${error.message ?: "неверный формат"}"
+                        }
+                    },
+                    enabled = contactBundleDraft.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Проверить набор") }
+                contactCandidate?.let { candidate ->
+                    Spacer(Modifier.height(10.dp))
+                    Text("Nexor ID: ${candidate.nexorId}", fontWeight = FontWeight.SemiBold)
+                    Text("Отпечаток SHA-256:", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                    Text(candidate.fingerprint(), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = contactFingerprintInput,
+                        onValueChange = { contactFingerprintInput = it.take(100) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Введи сверенный отпечаток") },
+                        minLines = 2
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            try {
+                                val existing = trustedContactStore.find(candidate.nexorId)
+                                when (ContactTrustPolicy.evaluate(existing, candidate)) {
+                                    ContactTrustStatus.KEY_CHANGED -> {
+                                        if (ContactTrustPolicy.matchesDisplayedFingerprint(candidate, contactFingerprintInput)) {
+                                            pendingKeyChange = candidate
+                                        } else {
+                                            contactTrustMessage = "Отпечаток не совпадает. Ключ не сохранён."
+                                        }
+                                    }
+                                    else -> {
+                                        trustedContactStore.saveAfterFingerprintConfirmation(candidate, contactFingerprintInput)
+                                        contactTrustMessage = "Контакт сохранён как проверенный на этом устройстве."
+                                    }
+                                }
+                            } catch (error: Exception) {
+                                contactTrustMessage = error.message ?: "Не удалось сохранить контакт."
+                            }
+                        },
+                        enabled = contactFingerprintInput.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Сохранить после сверки") }
+                }
+                if (contactTrustMessage.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(contactTrustMessage, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                }
+            }
+        }
+        if (pendingKeyChange != null) {
+            AlertDialog(
+                onDismissRequest = { pendingKeyChange = null },
+                title = { Text("Ключ контакта изменился") },
+                text = { Text("Отпечаток нового ключа совпал с введённым. Замена старого доверенного ключа может означать переустановку устройства или подмену. Продолжай только если отдельно подтвердил новый отпечаток с этим человеком.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val candidate = pendingKeyChange
+                        if (candidate != null) {
+                            try {
+                                trustedContactStore.saveAfterFingerprintConfirmation(
+                                    candidate, contactFingerprintInput, explicitlyConfirmedKeyChange = true
+                                )
+                                contactTrustMessage = "Новый ключ сохранён после явного подтверждения."
+                            } catch (error: Exception) {
+                                contactTrustMessage = error.message ?: "Не удалось обновить ключ."
+                            }
+                        }
+                        pendingKeyChange = null
+                    }) { Text("Подтверждаю замену") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingKeyChange = null }) { Text("Отмена") }
+                }
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
                 Text("Локальная проверка текста", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Text("Поиск возможных паролей, кодов и номеров выполняется только на этом устройстве. Сообщения не отправляются.")
@@ -244,7 +351,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     Text("• Профиль хранится в зашифрованном виде в приватном хранилище приложения; ключ создаёт Android Keystore.")
                     Text("• Пароль панели администратора хранится как солёный PBKDF2-HMAC-SHA256-верификатор, а не как открытый текст.")
                     Text("• Проверка текста и ссылок выполняется локально эвристиками; она может ошибаться и не является антивирусом.")
-                    Text("• Интерфейс переписки пока не подключён. В рабочей ветке реализованы WebRTC-сессия, криптографический конверт, подписанные подтверждения доставки и очередь повторной отправки. Но нет размещённого сигналинг-адреса, пользовательского подтверждения ключей контактов и теста на двух телефонах.")
+                    Text("• Интерфейс переписки пока не подключён. В рабочей ветке реализованы WebRTC-сессия, криптографический конверт, подписанные подтверждения доставки и повторы. Есть ручная сверка SHA-256-отпечатка и локальное хранилище доверенных ключей. Нет размещённого сигналинг-адреса и теста на двух телефонах.")
                     Text("• Локальный пароль администратора не защищает сервер и может быть обойдён при модификации приложения или компрометации устройства.")
                     Text("Не отправляй секретные данные через эту тестовую сборку.")
                 }
@@ -260,7 +367,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 StatusLine("WebRTC P2P-основа", "Добавлена, не подключена к чату")
                 StatusLine("Подтверждения и повторы", "Реализованы в P2P-ядре, не подключены к чату")
                 StatusLine("Сквозное шифрование", "Криптоядро есть, интеграция не завершена")
-                StatusLine("Отпечаток ключа контакта", "Ядро добавлено, интерфейс не подключён")
+                StatusLine("Проверка ключа контакта", "Сверка отпечатка и локальное хранилище добавлены")
             }
         }
         Spacer(Modifier.height(24.dp))
