@@ -266,3 +266,6 @@ mod tests {
         assert_eq!(alice_follow_up, b"state persisted");
     }
 }
+
+
+mod jni_bridge;
