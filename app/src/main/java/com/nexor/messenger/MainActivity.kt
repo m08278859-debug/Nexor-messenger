@@ -181,6 +181,8 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var avatarUri by remember { mutableStateOf("") }
     var adminDialog by remember { mutableStateOf(false) }
     var adminPassword by remember { mutableStateOf("") }
+    var adminConfirmPassword by remember { mutableStateOf("") }
+    var adminConfigured by remember { mutableStateOf(adminStore.isConfigured()) }
     var adminError by remember { mutableStateOf("") }
     var adminUnlocked by remember { mutableStateOf(false) }
     var safetyDraft by remember { mutableStateOf("") }
@@ -392,17 +394,30 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         Spacer(Modifier.height(12.dp))
         }
         if (selectedTab == 2) {
-        Button(onClick = { adminDialog = true; adminPassword = ""; adminError = "" }, modifier = Modifier.fillMaxWidth()) { Text("Панель администратора") }
+        Button(onClick = { adminDialog = true; adminPassword = ""; adminConfirmPassword = ""; adminError = "" }, modifier = Modifier.fillMaxWidth()) { Text("Панель администратора") }
         if (adminDialog) {
             AlertDialog(
-                onDismissRequest = { adminDialog = false; adminPassword = ""; if (adminUnlocked) adminStore.clearSession() },
-                title = { Text(if (adminUnlocked) "Панель администратора" else "Вход владельца") },
+                onDismissRequest = {
+                    adminDialog = false
+                    adminPassword = ""
+                    adminConfirmPassword = ""
+                    if (adminUnlocked) adminStore.clearSession()
+                },
+                title = { Text(if (adminUnlocked) "Панель администратора" else if (adminConfigured) "Вход владельца" else "Создание пароля владельца") },
                 text = {
                     Column {
-                        Text(if (adminUnlocked) "Авторизация подтверждена сервером. Панель не получает скрытый доступ к личным перепискам и не расшифровывает E2EE-сообщения." else "Введите пароль владельца. Он проверяется сервером Nexter; создать новую учётную запись администратора из приложения нельзя.")
+                        Text(
+                            if (adminUnlocked) "Локальная блокировка снята. Пароль хранится только на этом устройстве; сетевой сервер авторизации не используется. Эта панель не получает доступ к личным перепискам и не расшифровывает сообщения."
+                            else if (adminConfigured) "Введите локальный пароль владельца. Проверка выполняется на этом устройстве без Railway и внешнего сервера."
+                            else "Задай пароль владельца длиной не менее 12 символов и подтверди его. Проверка будет выполняться локально на этом устройстве."
+                        )
                         if (!adminUnlocked) {
                             Spacer(Modifier.height(10.dp))
-                            OutlinedTextField(value = adminPassword, onValueChange = { adminPassword = it.take(256) }, modifier = Modifier.fillMaxWidth(), label = { Text("Пароль администратора") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                            OutlinedTextField(value = adminPassword, onValueChange = { adminPassword = it.take(256) }, modifier = Modifier.fillMaxWidth(), label = { Text("Пароль владельца") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                            if (!adminConfigured) {
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(value = adminConfirmPassword, onValueChange = { adminConfirmPassword = it.take(256) }, modifier = Modifier.fillMaxWidth(), label = { Text("Повтори пароль") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                            }
                         }
                         if (adminError.isNotBlank()) Text(adminError, color = MaterialTheme.colorScheme.error)
                     }
@@ -410,21 +425,32 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 confirmButton = {
                     if (adminUnlocked) TextButton(onClick = { adminStore.clearSession(); adminUnlocked = false; adminDialog = false }) { Text("Закрыть") }
                     else TextButton(onClick = {
-                        val candidate = adminPassword
+                        val candidate = adminPassword.toCharArray()
+                        val confirmation = adminConfirmPassword.toCharArray()
                         adminPassword = ""
-                        adminError = "Проверка пароля…"
+                        adminConfirmPassword = ""
+                        adminError = if (adminConfigured) "Проверяю пароль…" else "Сохраняю пароль локально…"
                         coroutineScope.launch {
                             try {
-                                withContext(Dispatchers.IO) { adminStore.login(candidate.toCharArray()) }
+                                withContext(Dispatchers.IO) {
+                                    if (adminConfigured) adminStore.login(candidate)
+                                    else adminStore.setup(candidate, confirmation)
+                                }
+                                adminConfigured = true
                                 adminUnlocked = true
                                 adminError = ""
                             } catch (error: Exception) {
                                 adminError = error.message ?: "Не удалось проверить пароль."
+                            } finally {
+                                candidate.fill('\u0000')
+                                confirmation.fill('\u0000')
                             }
                         }
-                    }, enabled = adminPassword.length >= 12) { Text("Войти") }
+                    }, enabled = adminPassword.length >= 12 && (adminConfigured || adminConfirmPassword == adminPassword)) {
+                        Text(if (adminConfigured) "Войти" else "Создать пароль")
+                    }
                 },
-                dismissButton = { if (!adminUnlocked) TextButton(onClick = { adminDialog = false; adminPassword = "" }) { Text("Отмена") } }
+                dismissButton = { if (!adminUnlocked) TextButton(onClick = { adminDialog = false; adminPassword = ""; adminConfirmPassword = "" }) { Text("Отмена") } }
             )
         }
         Spacer(Modifier.height(20.dp))
