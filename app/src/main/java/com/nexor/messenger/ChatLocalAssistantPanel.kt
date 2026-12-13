@@ -19,9 +19,10 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun ChatLocalAssistantPanel(conversationId: String, appContext: Context) {
+    data class BotLine(val fromUser: Boolean, val text: String)
     var expanded by remember(conversationId) { mutableStateOf(false) }
     var question by remember(conversationId) { mutableStateOf("") }
-    var result by remember(conversationId) { mutableStateOf("") }
+    var messages by remember(conversationId) { mutableStateOf(listOf<BotLine>()) }
     var loading by remember(conversationId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -33,9 +34,9 @@ fun ChatLocalAssistantPanel(conversationId: String, appContext: Context) {
         Column(Modifier.padding(14.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
-                    Text("Помощник по переписке", fontWeight = FontWeight.SemiBold)
+                    Text("Nexor AI · бот чата", fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Локальный анализ · без отправки сообщений в интернет",
+                        "Локальный помощник по этой переписке",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
                     )
@@ -47,57 +48,76 @@ fun ChatLocalAssistantPanel(conversationId: String, appContext: Context) {
             if (expanded) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Анализ запускается только после нажатия. Пока доступен базовый поиск и извлечение важных фраз; генеративная ИИ-модель ещё не подключена.",
+                    "Задавай вопросы о сообщениях этого чата. История остаётся на устройстве и не отправляется внешнему ИИ-сервису.",
                     fontSize = 12.sp
                 )
-                Button(
-                    onClick = {
-                        if (conversationId.isBlank() || loading) return@Button
-                        loading = true
-                        result = ""
-                        scope.launch {
-                            result = withContext(Dispatchers.IO) {
-                                val records = EncryptedMessageHistoryStore(appContext).readConversation(conversationId)
-                                LocalChatAnalysis.summarize(records)
-                            }
-                            loading = false
-                        }
-                    },
-                    enabled = conversationId.isNotBlank() && !loading,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (loading) "Анализирую на устройстве…" else "Проанализировать этот чат")
+                if (messages.isEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("Привет! Я Nexor AI. Могу найти фрагменты переписки по твоему вопросу и сделать простую выжимку.")
+                }
+                messages.takeLast(12).forEach { line ->
+                    Spacer(Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (line.fromUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            line.text,
+                            modifier = Modifier.padding(10.dp),
+                            fontSize = 13.sp
+                        )
+                    }
                 }
                 OutlinedTextField(
                     value = question,
-                    onValueChange = { question = it.take(240) },
+                    onValueChange = { question = it.take(500) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Вопрос по переписке") },
-                    placeholder = { Text("Например: о чём договорились?") },
-                    singleLine = true
+                    label = { Text("Сообщение для Nexor AI") },
+                    placeholder = { Text("Например: о чём мы договорились?") },
+                    minLines = 1,
+                    maxLines = 3
                 )
-                OutlinedButton(
-                    onClick = {
-                        if (conversationId.isBlank() || question.isBlank() || loading) return@OutlinedButton
-                        loading = true
-                        result = ""
-                        scope.launch {
-                            result = withContext(Dispatchers.IO) {
-                                val records = EncryptedMessageHistoryStore(appContext).readConversation(conversationId)
-                                LocalChatAnalysis.answer(records, question)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (conversationId.isBlank() || loading) return@OutlinedButton
+                            loading = true
+                            messages = messages + BotLine(true, "Сделай краткую выжимку переписки")
+                            scope.launch {
+                                val answer = withContext(Dispatchers.IO) {
+                                    val records = EncryptedMessageHistoryStore(appContext).readConversation(conversationId)
+                                    LocalChatAnalysis.summarize(records)
+                                }
+                                messages = messages + BotLine(false, answer)
+                                loading = false
                             }
-                            loading = false
-                        }
-                    },
-                    enabled = conversationId.isNotBlank() && question.isNotBlank() && !loading,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Найти ответ в чате") }
-                if (result.isNotBlank()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(result, fontSize = 13.sp)
+                        },
+                        enabled = conversationId.isNotBlank() && !loading,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Выжимка") }
+                    Button(
+                        onClick = {
+                            val prompt = question.trim()
+                            if (conversationId.isBlank() || prompt.isBlank() || loading) return@Button
+                            question = ""
+                            loading = true
+                            messages = messages + BotLine(true, prompt)
+                            scope.launch {
+                                val answer = withContext(Dispatchers.IO) {
+                                    val records = EncryptedMessageHistoryStore(appContext).readConversation(conversationId)
+                                    LocalChatAnalysis.answer(records, prompt)
+                                }
+                                messages = messages + BotLine(false, answer)
+                                loading = false
+                            }
+                        },
+                        enabled = conversationId.isNotBlank() && question.isNotBlank() && !loading,
+                        modifier = Modifier.weight(1f)
+                    ) { Text(if (loading) "Ищу…" else "Отправить") }
                 }
                 Text(
-                    "Ограничение: это не полноценная языковая модель. Результаты основаны на поиске по сохранённому тексту и могут пропускать смысловые связи.",
+                    "Важно: это первая версия бота с локальным поиском и извлечением текста, а не полноценная генеративная языковая модель. Он пока не умеет свободно рассуждать и может не понять перефразированный вопрос.",
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
                 )
