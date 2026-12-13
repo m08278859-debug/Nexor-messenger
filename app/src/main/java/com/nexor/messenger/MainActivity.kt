@@ -1092,7 +1092,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     Text("Лицензия: Apache License 2.0.")
                     Text("Исходный проект: https://github.com/matrix-org/vodozemac")
                     Text("Текст лицензии включён в пакет проекта: LICENSES/Apache-2.0.txt.")
-                    Text("Статус интеграции: ядро пока не подключено к Android/Kotlin и обмену сообщениями. Поэтому эта версия приложения ещё не использует vodozemac для защиты переписки.")
+                    Text("Статус интеграции: подготовлены Rust JNI-мост, Kotlin-фасад и хранение ключа через Android Keystore; сборка нативной библиотеки и проверка APK ещё выполняются. Активный P2P-чат пока не переведён на vodozemac.")
                     Text("Остальные зависимости и их лицензии должны быть перечислены здесь перед публикацией релизной сборки.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                 }
             }
