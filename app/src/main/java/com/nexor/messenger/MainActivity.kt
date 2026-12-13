@@ -793,6 +793,92 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 Spacer(Modifier.height(6.dp))
                 Text("Состояние: $p2pStatus", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                 if (p2pError.isNotBlank()) Text(p2pError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                Button(
+                    onClick = {
+                        val contact = trustedContacts.firstOrNull {
+                            stableConversationId(userId, it.nexorId) == activeConversationId
+                        }
+                        if (contact == null) {
+                            p2pError = "Сначала выбери и подтверди контакт."
+                        } else {
+                            p2pError = ""
+                            p2pStatus = "Подготавливаю защищённую P2P-сессию…"
+                            coroutineScope.launch {
+                                try {
+                                    val session = withContext(Dispatchers.IO) {
+                                        val cryptoIdentity = MessageCryptoIdentityStore(appContext).loadOrCreate()
+                                        val signingIdentity = MessageSigningIdentityStore(appContext).loadOrCreate()
+                                        P2PMessageSession(
+                                            context = appContext,
+                                            signalingUrl = signalingUrl.trim(),
+                                            roomToken = roomToken.trim(),
+                                            localPeerId = userId,
+                                            initiator = initiator,
+                                            localUserId = userId,
+                                            remoteUserId = contact.nexorId,
+                                            conversationId = activeConversationId,
+                                            localEncryptionIdentity = cryptoIdentity,
+                                            localSigningIdentity = signingIdentity,
+                                            remoteEncryptionPublicKeyJson = contact.encryptionPublicKeyJson,
+                                            trustedRemoteSigningPublicKeyJson = contact.signingPublicKeyJson,
+                                            replayGuard = SharedPreferencesMessageReplayGuard(appContext),
+                                            historyStore = EncryptedMessageHistoryStore(appContext),
+                                            listener = object : P2PMessageSession.Listener {
+                                                override fun onConnectionState(state: String) {
+                                                    mainHandler.post { p2pStatus = state }
+                                                }
+                                                override fun onMessageReceived(message: ReceivedMessage) {
+                                                    mainHandler.post {
+                                                        coroutineScope.launch {
+                                                            chatLines = withContext(Dispatchers.IO) {
+                                                                formatChatHistory(EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId))
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                override fun onMessageRejected(reason: String) {
+                                                    mainHandler.post { p2pError = "Сообщение отклонено: $reason" }
+                                                }
+                                                override fun onDeliveryConfirmed(messageId: String) {
+                                                    mainHandler.post {
+                                                        coroutineScope.launch {
+                                                            chatLines = withContext(Dispatchers.IO) {
+                                                                formatChatHistory(EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId))
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+                                    p2pSession?.close()
+                                    p2pSession = session
+                                    chatLines = withContext(Dispatchers.IO) {
+                                        formatChatHistory(EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId))
+                                    }
+                                    p2pStatus = "Сессия создана; ожидаю WebRTC-соединение…"
+                                } catch (error: Exception) {
+                                    p2pStatus = "Не подключено"
+                                    p2pError = error.message ?: "Не удалось создать P2P-сессию."
+                                }
+                            }
+                        }
+                    },
+                    enabled = activeConversationId.isNotBlank() &&
+                        roomToken.matches(Regex("[A-Fa-f0-9]{32,64}")) &&
+                        signalingUrl.trim().startsWith("wss://"),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (p2pSession == null) "Подключиться к выбранному контакту" else "Переподключить P2P") }
+                if (p2pSession != null) {
+                    OutlinedButton(
+                        onClick = {
+                            p2pSession?.close()
+                            p2pSession = null
+                            p2pStatus = "Отключено"
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Отключиться") }
+                }
                 if (p2pSession != null) {
                     Spacer(Modifier.height(10.dp))
                     if (chatLines.isEmpty()) {
