@@ -37,12 +37,14 @@ pub struct CreatedAccount {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StartedSession {
+    pub session_id: String,
     pub encrypted_session_pickle: String,
     pub first_message: EncryptedOlmMessage,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ReceivedFirstMessage {
+    pub session_id: String,
     pub encrypted_account_pickle: String,
     pub encrypted_session_pickle: String,
     pub plaintext: Vec<u8>,
@@ -162,10 +164,11 @@ pub fn start_outbound_session(
     let mut session = account
         .create_outbound_session(SessionConfig::version_1(), identity_key, one_time_key)
         .map_err(|e| e.to_string())?;
+    let session_id = session.session_id();
     let message = encode_message(session.encrypt(first_plaintext).map_err(|e| e.to_string())?);
     let encrypted_session_pickle = session.pickle().encrypt(pickle_key);
 
-    Ok(StartedSession { encrypted_session_pickle, first_message: message })
+    Ok(StartedSession { session_id, encrypted_session_pickle, first_message: message })
 }
 
 /// Accept the first Olm pre-key message and consume its one-time key.
@@ -187,10 +190,12 @@ pub fn accept_first_message(
     let result = account
         .create_inbound_session(SessionConfig::version_1(), sender_identity_key, &pre_key)
         .map_err(|e| e.to_string())?;
+    let session_id = result.session.session_id();
     let encrypted_account_pickle = account.pickle().encrypt(pickle_key);
     let encrypted_session_pickle = result.session.pickle().encrypt(pickle_key);
 
     Ok(ReceivedFirstMessage {
+        session_id,
         encrypted_account_pickle,
         encrypted_session_pickle,
         plaintext: result.plaintext,
