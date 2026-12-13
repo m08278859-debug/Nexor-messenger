@@ -195,8 +195,8 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var localIdentityBundleJson by remember { mutableStateOf("") }
     var localIdentityStatus by remember { mutableStateOf("") }
     var directoryStatus by remember { mutableStateOf("") }
-    var signalingUrl by remember { mutableStateOf(DEFAULT_SIGNALING_URL) }
-    var roomToken by remember { mutableStateOf("") }
+    var localPeerDescription by remember { mutableStateOf("") }
+    var remotePeerDescription by remember { mutableStateOf("") }
     var initiator by remember { mutableStateOf(true) }
     var p2pStatus by remember { mutableStateOf("Не подключено") }
     var p2pError by remember { mutableStateOf("") }
@@ -687,33 +687,9 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     Text("Выбранный чат: " + trustedContacts.firstOrNull { stableConversationId(userId, it.nexorId) == activeConversationId }?.nexorId.orEmpty(), fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("Для автоматического соединения через интернет сейчас нужен WSS-сигналинг: он передаёт только данные установки WebRTC-соединения, а не текст чата. Полностью распределённое обнаружение без сервера пока не реализовано.")
+                Text("Сервер сигналинга отключён. Устройства устанавливают прямое WebRTC-соединение: обменяйтесь предложением и ответом вручную через копирование текста. Содержимое чата идёт напрямую и остаётся сквозным образом зашифрованным.")
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = signalingUrl,
-                    onValueChange = { signalingUrl = it.trim() },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Адрес сигналинга (wss://)") },
-                    singleLine = true
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = roomToken,
-                    onValueChange = { roomToken = it.filter { ch -> ch.isLetterOrDigit() }.take(64) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Одноразовый токен комнаты (32–64 hex)") },
-                    singleLine = true
-                )
-                OutlinedButton(
-                    onClick = { roomToken = generateRoomToken() },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Создать код P2P-сеанса") }
-                if (roomToken.isNotBlank()) {
-                    SelectionContainer {
-                        Text("Код для второго устройства: $roomToken", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
-                    }
-                    Text("Токен рассчитан на двух участников, одно использование и ограниченное время жизни комнаты. Передавай его только нужному собеседнику.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                }
+                OutlinedTextField(value = remotePeerDescription, onValueChange = { remotePeerDescription = it.take(50000) }, modifier = Modifier.fillMaxWidth(), label = { Text("Вставь предложение/ответ собеседника") }, minLines = 3)
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Я создаю соединение", modifier = Modifier.weight(1f))
@@ -739,8 +715,8 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                         val signingIdentity = MessageSigningIdentityStore(appContext).loadOrCreate()
                                         P2PMessageSession(
                                             context = appContext,
-                                            signalingUrl = signalingUrl.trim(),
-                                            roomToken = roomToken.trim(),
+                                            signalingUrl = null,
+                                            roomToken = null,
                                             localPeerId = userId,
                                             initiator = initiator,
                                             localUserId = userId,
@@ -753,6 +729,9 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                             replayGuard = SharedPreferencesMessageReplayGuard(appContext),
                                             historyStore = EncryptedMessageHistoryStore(appContext),
                                             listener = object : P2PMessageSession.Listener {
+                                                override fun onLocalDescription(descriptionJson: String) {
+                                                    mainHandler.post { localPeerDescription = descriptionJson }
+                                                }
                                                 override fun onConnectionState(state: String) {
                                                     mainHandler.post { p2pStatus = state }
                                                 }
@@ -781,6 +760,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                         )
                                     }
                                     p2pSession?.close()
+                                    localPeerDescription = ""
                                     p2pSession = session
                                     chatLines = withContext(Dispatchers.IO) {
                                         formatChatHistory(EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId))
@@ -793,16 +773,28 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                             }
                         }
                     },
-                    enabled = activeConversationId.isNotBlank() &&
-                        roomToken.matches(Regex("[A-Fa-f0-9]{32,64}")) &&
-                        signalingUrl.trim().startsWith("wss://"),
+                    enabled = activeConversationId.isNotBlank() && p2pSession == null,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (p2pSession == null) "Подключиться к выбранному контакту" else "Переподключить P2P") }
                 if (p2pSession != null) {
+                    if (localPeerDescription.isNotBlank()) {
+                        Text("Твой код подключения (скопируй и отправь собеседнику):", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        SelectionContainer { Text(localPeerDescription, fontSize = 10.sp, color = MaterialTheme.colorScheme.primary) }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val accepted = p2pSession?.applyRemoteDescription(remotePeerDescription.trim()) == true
+                            p2pError = if (accepted) "" else "Не удалось принять описание. Проверь полный JSON от собеседника."
+                        },
+                        enabled = remotePeerDescription.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Принять код собеседника") }
                     OutlinedButton(
                         onClick = {
                             p2pSession?.close()
                             p2pSession = null
+                            localPeerDescription = ""
+                            remotePeerDescription = ""
                             p2pStatus = "Отключено"
                         },
                         modifier = Modifier.fillMaxWidth()
