@@ -268,7 +268,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 Text("NEXOR", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Text("Привет, $nickname", fontSize = 26.sp, fontWeight = FontWeight.Bold)
             }
-            Text("0.2.0", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), fontSize = 12.sp)
+            Text("0.3.0", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), fontSize = 12.sp)
         }
         Spacer(Modifier.height(12.dp))
         Button(onClick = { adminDialog = true; adminPassword = ""; adminError = "" }, modifier = Modifier.fillMaxWidth()) { Text("Панель администратора") }
@@ -800,7 +800,9 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     Text("• Профиль хранится в зашифрованном виде в приватном хранилище приложения; ключ создаёт Android Keystore.")
                     Text("• Пароль панели администратора хранится как солёный PBKDF2-HMAC-SHA256-верификатор, а не как открытый текст.")
                     Text("• Проверка текста и ссылок выполняется локально эвристиками; она может ошибаться и не является антивирусом.")
-                    Text("• В этой ветке подключены WebRTC-сессия, криптографический конверт, подписанные подтверждения доставки и повторы. Сигналинг-сервер Nexor размещён и его внутренняя проверка доступности прошла. Реальное соединение и доставку между двумя телефонами ещё нужно проверить.")
+                    Text("• Ветка содержит WebRTC-сессию, подписанные зашифрованные сообщения, подтверждения доставки и повторы. Сигналинг размещён, но соединение между двумя телефонами ещё не проверено.")
+                    Text("• Небольшие вложения до 96 КБ проходят через тот же зашифрованный конверт. Большие файлы пока не поддерживаются.")
+                    Text("• Уведомления приходят только при активной P2P-сессии; push при закрытом приложении не настроен. TURN fallback тоже ещё не настроен.")
                     Text("• Локальный пароль администратора не защищает сервер и может быть обойдён при модификации приложения или компрометации устройства.")
                     Text("Не отправляй секретные данные через эту тестовую сборку.")
                 }
@@ -813,10 +815,13 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 Spacer(Modifier.height(8.dp))
                 StatusLine("Локальный профиль", "Зашифрован")
                 StatusLine("Ключ профиля", "Android Keystore")
-                StatusLine("WebRTC P2P-чат", "Подключён; тест двух устройств нужен")
-                StatusLine("Подтверждения и повторы", "Подключены; тест двух устройств нужен")
-                StatusLine("Сквозное шифрование", "Интеграция добавлена; проверка на устройствах не завершена")
-                StatusLine("Проверка ключа контакта", "Сверка отпечатка и локальное хранилище добавлены")
+                StatusLine("WebRTC P2P-транспорт", "Интегрирован; тест двух устройств нужен")
+                StatusLine("Подтверждения и повторы", "Реализованы; тест двух устройств нужен")
+                StatusLine("Шифрование сообщений", "Прототип HPKE; аудит не проводился")
+                StatusLine("Проверка ключа контакта", "Ручная сверка отпечатка")
+                StatusLine("Вложения", "До 96 КБ")
+                StatusLine("Уведомления", "Только при активной сессии")
+                StatusLine("TURN fallback", "Не настроен")
             }
         }
         Spacer(Modifier.height(24.dp))
