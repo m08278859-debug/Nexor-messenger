@@ -360,6 +360,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         }
     ) { innerPadding ->
     Column(Modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp)) {
+        if (selectedTab == 1) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 val avatarBitmap = remember(avatarUri) {
@@ -378,6 +379,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             Text("0.4.0", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), fontSize = 12.sp)
         }
         Spacer(Modifier.height(12.dp))
+        }
         if (selectedTab == 1) {
         Button(onClick = { adminDialog = true; adminPassword = ""; adminError = "" }, modifier = Modifier.fillMaxWidth()) { Text("Панель администратора") }
         if (adminDialog) {
