@@ -26,17 +26,18 @@ Android-first peer-to-peer messenger prototype. Current Android app version: **0
 
 This feature branch adds an isolated Rust crate at `crypto-core/`, pinned to
 `vodozemac = 0.12.0` under the Apache License 2.0. The crate contains an
-experimental Olm account/key-bundle flow, pre-key session establishment,
-message encryption/decryption, encrypted ratchet-state pickles, and a
-two-party round-trip unit test.
+experimental Olm account/key-bundle flow with Ed25519-signed one-time prekeys,
+pre-key session establishment, message encryption/decryption, encrypted
+ratchet-state pickles, and two-party ratchet/tampered-prekey tests.
 
 The app also includes a third-party attribution panel and the full Apache-2.0
 license text in `LICENSES/Apache-2.0.txt`. A JNI bridge, Kotlin facade, and
 Android Keystore-wrapped pickle key are being added so Android can call the
 Rust core without persisting the raw pickle key.
 
-**This is not yet active chat encryption.** The Rust crate and JNI library are being added to the Android build pipeline,
-but the bridge is not yet confirmed by a successful CI build and is not wired to
+**This is not yet active chat encryption.** The Rust crate, JNI bridge, Kotlin facade, Android Keystore pickle-key wrapper,
+and encrypted session-state store are now present in the branch. The native
+Android build is still being verified, and the bridge is not wired to
 `P2PMessageSession`, and does not yet share identity/key-verification state
 with the existing trusted-contact system. The app's current message path still
 uses its earlier HPKE prototype. Do not claim that chat messages are protected
