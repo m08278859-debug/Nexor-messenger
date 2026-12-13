@@ -575,7 +575,9 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                                 Text(
                                                     when {
                                                         line.contains("доставлено", ignoreCase = true) -> "✓✓ Доставлено"
-                                                        line.contains("ожидает отправки", ignoreCase = true) -> "◷ Ожидает отправки"
+                                                        line.contains("ожидает отправки", ignoreCase = true) ||
+                                                            line.contains("сохранено", ignoreCase = true) ||
+                                                            line.contains("ожидает соединения", ignoreCase = true) -> "◷ Ожидает отправки"
                                                         else -> "✓ Отправлено · ждём подтверждения"
                                                     },
                                                     modifier = Modifier.align(Alignment.End).padding(top = 3.dp),
@@ -710,7 +712,9 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
 }
 
 
-private const val DEFAULT_SIGNALING_URL = "wss://nexor-signaling-production-11ee73a2.up.railway.app"\n\nprivate fun stableConversationId(firstUserId: String, secondUserId: String): String {
+private const val DEFAULT_SIGNALING_URL = "wss://nexor-signaling-production-11ee73a2.up.railway.app"
+
+private fun stableConversationId(firstUserId: String, secondUserId: String): String {
     val canonical = listOf(firstUserId, secondUserId).sorted().joinToString(":")
     return MessageDigest.getInstance("SHA-256")
         .digest(canonical.toByteArray(Charsets.UTF_8))
