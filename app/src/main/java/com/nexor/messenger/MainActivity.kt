@@ -260,7 +260,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 StatusLine("WebRTC P2P-основа", "Добавлена, не подключена к чату")
                 StatusLine("Доставка сообщений", "Не подключена")
                 StatusLine("Сквозное шифрование", "Криптоядро есть, интеграция не завершена")
-                StatusLine("Проверка ключей собеседника", "Не реализована")
+                StatusLine("Отпечаток ключа контакта", "Ядро добавлено, интерфейс не подключён")
             }
         }
         Spacer(Modifier.height(24.dp))
