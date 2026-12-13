@@ -187,6 +187,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var safetyReport by remember { mutableStateOf<List<String>?>(null) }
     var transparencyExpanded by remember { mutableStateOf(false) }
     var licensesExpanded by remember { mutableStateOf(false) }
+    var vodozemacRuntimeStatus by remember { mutableStateOf("Нативный модуль ещё не проверен на устройстве.") }
     var contactBundleDraft by remember { mutableStateOf("") }
     var contactFingerprintInput by remember { mutableStateOf("") }
     var contactCandidate by remember { mutableStateOf<ContactIdentityBundle?>(null) }
@@ -1092,7 +1093,28 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     Text("Лицензия: Apache License 2.0.")
                     Text("Исходный проект: https://github.com/matrix-org/vodozemac")
                     Text("Текст лицензии включён в пакет проекта: LICENSES/Apache-2.0.txt.")
-                    Text("Статус интеграции: подготовлены Rust JNI-мост, Kotlin-фасад и хранение ключа через Android Keystore; сборка нативной библиотеки и проверка APK ещё выполняются. Активный P2P-чат пока не переведён на vodozemac.")
+                    Text("Статус интеграции: Rust JNI-библиотеки собраны для arm64-v8a и x86_64; Kotlin-фасад и Android Keystore подключены. Активный P2P-чат пока не переведён на vodozemac.")
+                    Button(
+                        onClick = {
+                            vodozemacRuntimeStatus = "Проверяю нативный модуль…"
+                            coroutineScope.launch {
+                                vodozemacRuntimeStatus = try {
+                                    withContext(Dispatchers.IO) {
+                                        val core = VodozemacCryptoCore(appContext)
+                                        val version = core.engineVersion().optString("version", "unknown")
+                                        val account = core.loadOrCreateAccount()
+                                        val publicBundle = account.getJSONObject("public_bundle")
+                                        "Модуль загружен. vodozemac $version; ключи аккаунта созданы и сохранены. Отпечаток локального публичного ключа: " +
+                                            publicBundle.getString("curve25519_identity_key").take(16) + "…"
+                                    }
+                                } catch (error: Exception) {
+                                    "Проверка не пройдена: " + (error.message ?: error.javaClass.simpleName)
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Проверить криптомодуль на устройстве") }
+                    Text(vodozemacRuntimeStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
                     Text("Остальные зависимости и их лицензии должны быть перечислены здесь перед публикацией релизной сборки.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                 }
             }
