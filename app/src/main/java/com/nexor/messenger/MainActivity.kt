@@ -392,7 +392,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 title = { Text(if (adminUnlocked) "Панель администратора" else if (adminStore.isConfigured()) "Вход администратора" else "Создание пароля владельца") },
                 text = {
                     Column {
-                        Text(if (adminUnlocked) "Локальная демонстрационная панель. Управление пользователями появится после создания серверной системы аккаунтов и ролей." else if (adminStore.isConfigured()) "Введите пароль владельца." else "Задайте пароль длиной не менее 12 символов. Он останется на этом устройстве; не отправляйте его в чат и не сохраняйте в GitHub.")
+                        Text(if (adminUnlocked) "Локальная панель владельца. Она не читает личные сообщения и не может расшифровывать сквозно зашифрованные переписки. Здесь можно будет разместить жалобы пользователей и технические события." else if (adminStore.isConfigured()) "Введите пароль владельца." else "Задайте пароль длиной не менее 12 символов. Он останется на этом устройстве; не отправляйте его в чат и не сохраняйте в GitHub.")
                         if (!adminUnlocked) {
                             Spacer(Modifier.height(10.dp))
                             OutlinedTextField(value = adminPassword, onValueChange = { adminPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Пароль администратора") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
@@ -710,16 +710,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         }
         }
         if (selectedTab == 0 && trustedContacts.isEmpty()) {
-        Spacer(Modifier.height(16.dp))
-        Text("Чаты", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(10.dp))
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("💬", fontSize = 34.sp)
-                Text("Пока здесь пусто", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Text("Добавь контакт во вкладке «Контакты», и здесь появится переписка.", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f))
-            }
-        }
+            Text("Чаты", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
         if (selectedTab == 0 && trustedContacts.isNotEmpty()) {
         Spacer(Modifier.height(16.dp))
