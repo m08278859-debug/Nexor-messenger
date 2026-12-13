@@ -31,6 +31,33 @@ class ContactIdentityBundleTest {
     }
 
     @Test
+    fun versionTwoBundleIncludesOlmKeysInFingerprint() {
+        val olm = org.json.JSONObject()
+            .put("curve25519_identity_key", "curve")
+            .put("ed25519_signing_key", "ed")
+            .put("one_time_key_id", "1")
+            .put("one_time_curve25519_key", "otk")
+            .put("one_time_key_signature", "sig")
+            .toString()
+        val original = ContactIdentityBundle("NEXOR123", "enc", "sign", olm)
+        val decoded = ContactIdentityBundle.decode(original.encode())
+        val changedOlm = ContactIdentityBundle("NEXOR123", "enc", "sign", olm.replace("otk", "changed"))
+
+        assertTrue(original.sameIdentityAs(decoded))
+        assertEquals(original.fingerprint(), decoded.fingerprint())
+        assertFalse(original.fingerprint() == changedOlm.fingerprint())
+        assertEquals(2, org.json.JSONObject(original.encode()).getInt("version"))
+    }
+
+    @Test
+    fun versionOneBundleRemainsReadable() {
+        val legacy = """{"version":1,"nexorId":"NEXOR123","encryptionPublicKey":"enc","signingPublicKey":"sign"}"""
+        val decoded = ContactIdentityBundle.decode(legacy)
+        assertEquals("NEXOR123", decoded.nexorId)
+        assertEquals(legacy, decoded.encode())
+    }
+
+    @Test
     fun rejectsUnsupportedVersionAndOversizedPayload() {
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
             ContactIdentityBundle.decode("""{"version":99,"nexorId":"x","encryptionPublicKey":"e","signingPublicKey":"s"}""")
