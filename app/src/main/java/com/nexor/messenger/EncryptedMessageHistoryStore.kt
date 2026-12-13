@@ -12,7 +12,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 enum class MessageDirection { OUTGOING, INCOMING }
-enum class MessageDeliveryState { PENDING, SENT_TO_TRANSPORT, RECEIVED }
+enum class MessageDeliveryState { PENDING, SENT_TO_TRANSPORT, DELIVERED, RECEIVED }
 
 data class LocalMessageRecord(
     val messageId: String,
@@ -74,6 +74,33 @@ class EncryptedMessageHistoryStore(context: Context) {
             }
             .filter { it.conversationId == conversationId }
             .sortedBy { it.createdAtEpochMillis }
+    }
+
+    /** Outgoing messages remain retryable until a verified app-level receipt arrives. */
+    @Synchronized
+    fun pendingOutgoing(conversationId: String): List<LocalMessageRecord> =
+        readConversation(conversationId).filter {
+            it.direction == MessageDirection.OUTGOING &&
+                (it.deliveryState == MessageDeliveryState.PENDING ||
+                 it.deliveryState == MessageDeliveryState.SENT_TO_TRANSPORT)
+        }
+
+    /** Marks a record delivered only when its immutable routing identity matches the receipt. */
+    @Synchronized
+    fun markDelivered(
+        messageId: String,
+        expectedConversationId: String,
+        expectedSenderId: String,
+        expectedRecipientId: String
+    ): Boolean {
+        val existing = readConversation(expectedConversationId).firstOrNull { it.messageId == messageId }
+            ?: return false
+        if (existing.direction != MessageDirection.OUTGOING ||
+            existing.senderId != expectedSenderId ||
+            existing.recipientId != expectedRecipientId) return false
+        if (existing.deliveryState == MessageDeliveryState.DELIVERED) return true
+        save(existing.copy(deliveryState = MessageDeliveryState.DELIVERED))
+        return true
     }
 
     @Synchronized
