@@ -1019,7 +1019,7 @@ private fun generateRoomToken(): String {
     return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }
 
-private const val DEFAULT_SIGNALING_URL = BuildConfig.NEXTER_BACKEND_URL.replaceFirst("https://", "wss://")
+private val DEFAULT_SIGNALING_URL = BuildConfig.NEXTER_BACKEND_URL.replaceFirst("https://", "wss://")
 
 private const val NEXOR_NOTIFICATION_CHANNEL = "nexor_messages"
 
