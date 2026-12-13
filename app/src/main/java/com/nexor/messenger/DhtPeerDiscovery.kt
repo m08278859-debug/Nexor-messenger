@@ -7,7 +7,7 @@ import android.util.Base64
 import io.ipfs.multiaddr.MultiAddress
 import io.ipfs.multihash.Multihash
 import io.libp2p.core.PeerId
-import io.libp2p.core.crypto.Ed25519Kt
+import io.libp2p.crypto.keys.Ed25519Kt
 import io.libp2p.core.crypto.KeyKt
 import org.peergos.BlockRequestAuthoriser
 import org.peergos.EmbeddedIpfs
