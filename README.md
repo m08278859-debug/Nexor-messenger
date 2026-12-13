@@ -9,14 +9,14 @@ Android-first peer-to-peer messenger prototype. Current app version: **0.3.0**.
 - Local profile, trusted contact records, and message history encrypted at rest with Android Keystore-backed AES-GCM keys.
 - HPKE message encryption using X25519 / HKDF-SHA256 / AES-256-GCM, with a separate ECDSA P-256 sender-signing identity.
 - Signed message envelopes binding sender, recipient, conversation, timestamp, message ID, and ciphertext.
-- Manual contact public-key import and full SHA-256 fingerprint comparison, with explicit confirmation required for key changes.
+- Manual contact public-key import, full SHA-256 fingerprint comparison, explicit confirmation for key changes, and a local list of verified contacts.
 - WebRTC reliable/ordered data-channel messaging and a WSS signaling client.
 - A deployed Railway signaling service that forwards WebRTC offer/answer/ICE negotiation only; it is not a message mailbox.
 - Signed delivery receipts, encrypted local history, duplicate protection, and retry of unacknowledged outgoing messages.
 - Text chat bubbles, delivery states, and a compact message composer.
 - Small file attachments up to 96 KiB, carried inside the normal signed/encrypted message and saved by the recipient through Android's document picker.
 - Optional Android message notifications while the P2P session is active.
-- Local heuristic checks for possible passwords, one-time codes, phone numbers, and suspicious URL structures.
+- Local pre-send warnings for possible passwords, one-time codes, phone numbers, and suspicious URL structures; a separate on-device checker is also available.
 - GitHub Actions unit tests and debug APK build.
 
 ## Known limitations — not production-ready
