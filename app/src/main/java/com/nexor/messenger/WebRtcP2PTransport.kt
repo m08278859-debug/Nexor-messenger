@@ -81,6 +81,8 @@ class WebRtcP2PTransport(
         }
     }
 
+    fun sendEnvelope(message: SignedEncryptedMessage): Boolean = sendText(SignedEncryptedMessageCodec.encode(message))
+
     fun sendText(encryptedEnvelopeJson: String): Boolean {
         if (closed || encryptedEnvelopeJson.isBlank()) return false
         val channel = dataChannel ?: return false
