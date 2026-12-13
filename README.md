@@ -30,8 +30,9 @@ experimental Olm account/key-bundle flow with Ed25519-signed one-time prekeys,
 pre-key session establishment, message encryption/decryption, encrypted
 ratchet-state pickles, and two-party ratchet/tampered-prekey tests.
 
-The app also includes a third-party attribution panel and the full Apache-2.0
-license text in `LICENSES/Apache-2.0.txt`. A JNI bridge, Kotlin facade, and
+The app also includes a third-party attribution panel, an on-device native-module
+smoke-test action, and the full Apache-2.0 license text in
+`LICENSES/Apache-2.0.txt`. A JNI bridge, Kotlin facade, and
 Android Keystore-wrapped pickle key are being added so Android can call the
 Rust core without persisting the raw pickle key.
 
