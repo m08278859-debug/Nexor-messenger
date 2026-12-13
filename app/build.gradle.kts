@@ -38,6 +38,7 @@ android {
     packaging {
         resources {
             pickFirsts += "META-INF/INDEX.LIST"
+            pickFirsts += "META-INF/io.netty.versions.properties"
         }
     }
 }
