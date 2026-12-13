@@ -27,7 +27,7 @@ Android-first peer-to-peer messenger prototype. Current app version: **0.3.0**.
 - No successful two-independent-device integration test has been recorded yet. Test on the same Wi-Fi and across different networks before relying on it.
 - Push notifications while the app is closed or the process is stopped are not implemented. Current notifications require an active P2P session.
 - Attachments are limited to 96 KiB; large-file chunking, resumable transfer, previews, and media galleries are not implemented.
-- The ID directory needs a Railway persistent volume mounted at `/app/data` before public registration is enabled. Without it, directory records can be lost when the service container is replaced. The current Railway production service has no volume attached yet.
+- The ID directory needs a Railway persistent volume mounted at `/app/data` and the `DIRECTORY_STORAGE_READY=true` service variable before public registration is enabled. Without it, directory records can be lost when the service container is replaced. The current Railway production service has no volume attached yet.
 - The directory is a discovery service, not an identity authority. A successful lookup does not prove that the profile belongs to the person you expect; always compare the complete safety fingerprint through a separate trusted channel.
 - There is no offline message mailbox/store-and-forward service. An offline recipient receives a message only after both peers reconnect and the sender retries.
 - The current screen is a prototype chat flow, not yet a full multi-conversation inbox with search, avatars, and profile pages.
