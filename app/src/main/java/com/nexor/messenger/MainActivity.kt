@@ -581,42 +581,34 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 Text("Сеть: $dhtStatus", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
                 Button(
                     onClick = {
-                        val queryId = contactIdInput.trim()
-                        if (queryId.length !in 6..32) {
-                            dhtSearchStatus = "Введи корректный Nexter ID."
+                        val targetId = contactIdInput.trim()
+                        if (targetId.length !in 6..32) {
+                            dhtSearchStatus = "Введи корректный Nexter ID получателя."
+                        } else if (targetId.equals(userId, ignoreCase = true)) {
+                            dhtSearchStatus = "Нельзя создать приглашение самому себе."
                         } else {
-                            dhtSearchStatus = "Ищу устройство в распределённой DHT-сети…"
-                            dhtSearchResults = emptyList()
-                            coroutineScope.launch {
-                                try {
-                                    val found = withContext(Dispatchers.IO) { dhtDiscovery.find(queryId) }
-                                    dhtSearchResults = found
-                                    dhtSearchStatus = if (found.isEmpty()) {
-                                        "В DHT пока не найдено опубликованных устройств с этим Nexter ID."
-                                    } else {
-                                        "Найдено записей устройств: ${found.size}. Это обнаружение узла, а не подтверждение личности или готовое соединение."
-                                    }
-                                } catch (error: Exception) {
-                                    dhtSearchStatus = error.message ?: "Не удалось выполнить DHT-поиск."
-                                }
+                            val inviteLink = "nexter://invite?from=$userId&to=$targetId"
+                            val inviteText = buildString {
+                                append("Приглашение в Nexor Messenger\\n")
+                                append("Для Nexter ID: $targetId\\n")
+                                append("Отправитель: $userId\\n")
+                                append("Открой ссылку на устройстве с Nexor Messenger: $inviteLink\\n\\n")
+                                append("Публичный набор ключей отправителя:\\n")
+                                append(localIdentityBundleJson)
+                                append("\\nСверь SHA-256 отпечаток с отправителем через доверенный канал.")
                             }
+                            dhtSearchStatus = "Приглашение подготовлено для Nexter ID: $targetId"
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, inviteText)
+                            }
+                            appContext.startActivity(Intent.createChooser(shareIntent, "Отправить приглашение в Nexor"))
                         }
                     },
                     enabled = contactIdInput.length in 6..32,
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Найти устройство через DHT") }
+                ) { Text("Создать приглашение") }
                 if (dhtSearchStatus.isNotBlank()) Text(dhtSearchStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
-                dhtSearchResults.forEach { peer ->
-                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        Text("Peer ID: ${peer.peerId}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            if (peer.hasPublicTcpAddress) "Объявлен публичный TCP-адрес. Прямое подключение ещё требует транспортной интеграции."
-                            else "Устройство найдено, но публичного TCP-адреса нет. Для мобильного NAT понадобится отдельный маршрут/relay.",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                        )
-                    }
-                }
                 if (contactLookupMessage.isNotBlank()) Text(contactLookupMessage, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                 OutlinedButton(onClick = {
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
