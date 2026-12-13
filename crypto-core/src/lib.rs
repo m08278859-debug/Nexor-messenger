@@ -123,9 +123,9 @@ pub fn create_account(pickle_key: &[u8; 32]) -> Result<CreatedAccount, String> {
         one_time_key_signature,
     };
 
-    // Marking is local protocol state; the public key must only be considered published
-    // after the app has successfully delivered it to its authenticated key exchange.
-    account.mark_keys_as_published();
+    // Keep the key unpublished in local account state. The caller must mark it
+    // published only after the signed bundle has actually been delivered to the
+    // intended authenticated key exchange.
     let encrypted_pickle = account.pickle().encrypt(pickle_key);
 
     Ok(CreatedAccount { public_bundle, encrypted_pickle })
