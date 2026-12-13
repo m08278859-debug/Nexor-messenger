@@ -8,6 +8,8 @@ android {
     namespace = "com.nexor.messenger"
     compileSdk = 35
 
+    buildFeatures { buildConfig = true }
+
     defaultConfig {
         applicationId = "com.nexor.messenger"
         minSdk = 26
@@ -15,6 +17,10 @@ android {
         versionCode = 6
         versionName = "0.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        val backendUrl = providers.gradleProperty("NEXTER_BACKEND_URL")
+            .orElse("https://nexter-messenger.workers.dev")
+            .get()
+        buildConfigField("String", "NEXTER_BACKEND_URL", "\"$backendUrl\"")
     }
 
     buildTypes {
