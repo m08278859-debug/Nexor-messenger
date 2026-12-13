@@ -15,6 +15,8 @@ dependencyResolutionManagement {
         mavenCentral()
         // Nabu is the candidate embedded Java/libp2p stack for Kademlia DHT.
         maven { url = uri("https://jitpack.io") }
+        // Nabu's JVM libp2p transport resolves Noise protocol artifacts here.
+        maven { url = uri("https://artifacts.consensys.net/public/maven/maven/") }
     }
 }
 
