@@ -687,7 +687,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     Text("Выбранный чат: " + trustedContacts.firstOrNull { stableConversationId(userId, it.nexorId) == activeConversationId }?.nexorId.orEmpty(), fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("Сервер сигналинга отключён. Устройства устанавливают прямое WebRTC-соединение: обменяйтесь предложением и ответом вручную через копирование текста. Содержимое чата идёт напрямую и остаётся сквозным образом зашифрованным.")
+                Text("Сервер сигналинга и каталог профилей не используются. Подключение без сервера: один участник включает «Я создаю соединение», создаёт сессию и отправляет свой JSON-код. Второй выключает переключатель, создаёт сессию, вставляет код и нажимает «Принять». Затем он отправляет свой ответный JSON, который первый участник тоже принимает.")
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = remotePeerDescription, onValueChange = { remotePeerDescription = it.take(50000) }, modifier = Modifier.fillMaxWidth(), label = { Text("Вставь предложение/ответ собеседника") }, minLines = 3)
                 Spacer(Modifier.height(6.dp))
@@ -710,6 +710,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                             p2pStatus = "Подготавливаю защищённую P2P-сессию…"
                             coroutineScope.launch {
                                 try {
+                                    localPeerDescription = ""
                                     val session = withContext(Dispatchers.IO) {
                                         val cryptoIdentity = MessageCryptoIdentityStore(appContext).loadOrCreate()
                                         val signingIdentity = MessageSigningIdentityStore(appContext).loadOrCreate()
@@ -760,7 +761,6 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                         )
                                     }
                                     p2pSession?.close()
-                                    localPeerDescription = ""
                                     p2pSession = session
                                     chatLines = withContext(Dispatchers.IO) {
                                         formatChatHistory(EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId))
