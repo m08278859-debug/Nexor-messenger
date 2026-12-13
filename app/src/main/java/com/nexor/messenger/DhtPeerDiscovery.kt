@@ -105,6 +105,35 @@ class DhtPeerDiscovery(context: Context) : AutoCloseable {
             }
     }
 
+
+    /**
+     * Publish a short-lived signed IPNS value under this device's stable libp2p identity.
+     * The value must already be encrypted and authenticated by the application layer.
+     */
+    @Synchronized
+    fun publishSignal(encryptedSignalJson: String): Int {
+        require(encryptedSignalJson.isNotBlank() && encryptedSignalJson.length <= MAX_SIGNAL_BYTES) {
+            "DHT signal is empty or too large."
+        }
+        val node = embedded ?: throw IllegalStateException("DHT-узел ещё не запущен.")
+        val sequence = System.currentTimeMillis()
+        return node.publishValue(
+            loadOrCreateNodeKey(),
+            encryptedSignalJson.toByteArray(Charsets.UTF_8),
+            sequence,
+            SIGNAL_TTL_HOURS
+        ).get(35, TimeUnit.SECONDS)
+    }
+
+    /** Resolve the newest signed IPNS signal published by a discovered peer. */
+    fun resolveSignal(peerId: String): String? {
+        require(peerId.isNotBlank()) { "Peer ID is required." }
+        val node = embedded ?: throw IllegalStateException("DHT-узел ещё не запущен.")
+        val publisher = Multihash.deserialize(PeerId.fromBase58(peerId).bytes)
+        val record = node.resolveRecords(publisher, 1).maxByOrNull { it.sequence } ?: return null
+        return String(record.value, Charsets.UTF_8).takeIf { it.isNotBlank() && it.length <= MAX_SIGNAL_BYTES }
+    }
+
     @Synchronized
     override fun close() {
         val current = embedded ?: return
@@ -167,5 +196,7 @@ class DhtPeerDiscovery(context: Context) : AutoCloseable {
         const val KEY_CIPHERTEXT = "libp2p_ed25519_private_key_v1"
         const val KEY_ALIAS = "nexor_dht_identity_wrapping_key_v1"
         const val GCM_IV_BYTES = 12
+        const val MAX_SIGNAL_BYTES = 48_000
+        const val SIGNAL_TTL_HOURS = 1
     }
 }

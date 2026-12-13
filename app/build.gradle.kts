@@ -59,6 +59,9 @@ dependencies {
     // Reviewed cryptographic primitives; HPKE X25519 + HKDF-SHA256 + AES-256-GCM.
     implementation("com.google.crypto.tink:tink-android:1.24.0")
 
+    // On-device generative assistant powered by Gemini Nano through Android AICore.
+    implementation("com.google.mlkit:genai-prompt:1.0.0")
+
     // Pinned Java/libp2p stack candidate: includes Kademlia DHT and Android compatibility.
     // Runtime integration is added separately after the Android build and dependency graph are verified.
     implementation("com.github.peergos:nabu:v0.7.9") {

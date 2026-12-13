@@ -30,6 +30,43 @@ class ContactIdentityBundleTest {
         assertFalse(first.sameIdentityAs(changedEncryption))
     }
 
+
+    @Test
+    fun versionTwoBundleIncludesOlmKeysInFingerprint() {
+        val olm = org.json.JSONObject()
+            .put("curve25519_identity_key", "curve")
+            .put("ed25519_signing_key", "ed")
+            .put("one_time_key_id", "1")
+            .put("one_time_curve25519_key", "otk")
+            .put("one_time_key_signature", "sig")
+            .toString()
+        val original = ContactIdentityBundle("NEXOR123", "enc", "sign", olm)
+        val decoded = ContactIdentityBundle.decode(original.encode())
+        val changedOlm = ContactIdentityBundle("NEXOR123", "enc", "sign", olm.replace("otk", "changed"))
+        assertTrue(original.sameIdentityAs(decoded))
+        assertEquals(original.fingerprint(), decoded.fingerprint())
+        assertFalse(original.fingerprint() == changedOlm.fingerprint())
+        assertEquals(2, org.json.JSONObject(original.encode()).getInt("version"))
+    }
+
+    @Test
+    fun versionOneBundleRemainsReadable() {
+        val legacy = """{"version":1,"nexorId":"NEXOR123","encryptionPublicKey":"enc","signingPublicKey":"sign"}"""
+        val decoded = ContactIdentityBundle.decode(legacy)
+        assertEquals("NEXOR123", decoded.nexorId)
+        assertEquals("enc", decoded.encryptionPublicKeyJson)
+        assertEquals("sign", decoded.signingPublicKeyJson)
+        assertEquals(null, decoded.olmPublicBundleJson)
+
+        // JSON object key order/formatting is not part of the v1 wire contract.
+        val reEncoded = org.json.JSONObject(decoded.encode())
+        assertEquals(1, reEncoded.getInt("version"))
+        assertEquals("NEXOR123", reEncoded.getString("nexorId"))
+        assertEquals("enc", reEncoded.getString("encryptionPublicKey"))
+        assertEquals("sign", reEncoded.getString("signingPublicKey"))
+        assertFalse(reEncoded.has("olmPublicBundle"))
+    }
+
     @Test
     fun rejectsUnsupportedVersionAndOversizedPayload() {
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
