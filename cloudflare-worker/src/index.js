@@ -168,6 +168,17 @@ export class DirectoryStore {
   async fetch(request) {
     const url = new URL(request.url);
     const path = url.pathname;
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const rateKey = "rate:" + ip;
+    const rate = await this.ctx.storage.get(rateKey);
+    const now = Date.now();
+    const bucket = !rate || now - rate.startedAt >= 60_000
+      ? { startedAt: now, count: 1 }
+      : { startedAt: rate.startedAt, count: rate.count + 1 };
+    await this.ctx.storage.put(rateKey, bucket, { expirationTtl: 120 });
+    if (bucket.count > 60) {
+      return json({ error: "RATE_LIMITED", message: "Too many directory requests. Try again later." }, 429);
+    }
     if (request.method === "POST" && path === "/v1/directory/challenge") {
       try {
         const body = await readJson(request);
