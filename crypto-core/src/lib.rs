@@ -9,7 +9,7 @@ use vodozemac::olm::{
     Account, AccountPickle, Message, OlmMessage, PreKeyMessage, Session, SessionConfig,
     SessionPickle,
 };
-use vodozemac::Curve25519PublicKey;
+use vodozemac::{Curve25519PublicKey, Ed25519PublicKey, Ed25519Signature};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PublicAccountBundle {
@@ -17,6 +17,7 @@ pub struct PublicAccountBundle {
     pub ed25519_signing_key: String,
     pub one_time_curve25519_key: String,
     pub one_time_key_id: String,
+    pub one_time_key_signature: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -51,6 +52,10 @@ pub struct ReceivedFirstMessage {
 pub struct UpdatedSession {
     pub encrypted_session_pickle: String,
     pub message: EncryptedOlmMessage,
+}
+
+fn signed_prekey_payload(identity_key: &str, key_id: &str, one_time_key: &str) -> String {
+    format!("NEXOR_OLM_PREKEY_V1\\n{identity_key}\\n{key_id}\\n{one_time_key}")
 }
 
 fn encode_message(message: OlmMessage) -> EncryptedOlmMessage {
@@ -103,11 +108,19 @@ pub fn create_account(pickle_key: &[u8; 32]) -> Result<CreatedAccount, String> {
         .next()
         .ok_or_else(|| "vodozemac did not generate a one-time key".to_owned())?;
 
+    let identity_key = account.curve25519_key().to_base64();
+    let signing_key = account.ed25519_key().to_base64();
+    let one_time_key = one_time_key.to_base64();
+    let one_time_key_id = key_id.to_base64();
+    let signed_payload = signed_prekey_payload(&identity_key, &one_time_key_id, &one_time_key);
+    let one_time_key_signature = account.sign(signed_payload.as_bytes()).to_base64();
+
     let public_bundle = PublicAccountBundle {
-        curve25519_identity_key: account.curve25519_key().to_base64(),
-        ed25519_signing_key: account.ed25519_key().to_base64(),
-        one_time_curve25519_key: one_time_key.to_base64(),
-        one_time_key_id: key_id.to_base64(),
+        curve25519_identity_key: identity_key,
+        ed25519_signing_key: signing_key,
+        one_time_curve25519_key: one_time_key,
+        one_time_key_id,
+        one_time_key_signature,
     };
 
     // Marking is local protocol state; the public key must only be considered published
@@ -123,7 +136,10 @@ pub fn start_outbound_session(
     account_pickle: &str,
     pickle_key: &[u8; 32],
     recipient_curve25519_identity_key: &str,
+    recipient_ed25519_signing_key: &str,
+    recipient_one_time_key_id: &str,
     recipient_one_time_key: &str,
+    recipient_one_time_key_signature: &str,
     first_plaintext: &[u8],
 ) -> Result<StartedSession, String> {
     let account = restore_account(account_pickle, pickle_key)?;
@@ -131,6 +147,17 @@ pub fn start_outbound_session(
         .map_err(|e| e.to_string())?;
     let one_time_key = Curve25519PublicKey::from_base64(recipient_one_time_key)
         .map_err(|e| e.to_string())?;
+    let signing_key = Ed25519PublicKey::from_base64(recipient_ed25519_signing_key)
+        .map_err(|e| e.to_string())?;
+    let signature = Ed25519Signature::from_base64(recipient_one_time_key_signature)
+        .map_err(|e| e.to_string())?;
+    let signed_payload = signed_prekey_payload(
+        recipient_curve25519_identity_key,
+        recipient_one_time_key_id,
+        recipient_one_time_key,
+    );
+    signing_key.verify(signed_payload.as_bytes(), &signature)
+        .map_err(|_| "Recipient one-time key signature verification failed".to_owned())?;
 
     let mut session = account
         .create_outbound_session(SessionConfig::version_1(), identity_key, one_time_key)
@@ -211,7 +238,10 @@ mod tests {
             &alice.encrypted_pickle,
             &alice_pickle_key,
             &bob.public_bundle.curve25519_identity_key,
+            &bob.public_bundle.ed25519_signing_key,
+            &bob.public_bundle.one_time_key_id,
             &bob.public_bundle.one_time_curve25519_key,
+            &bob.public_bundle.one_time_key_signature,
             b"hello from Alice",
         ).unwrap();
 
