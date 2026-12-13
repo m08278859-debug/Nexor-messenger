@@ -19,8 +19,19 @@ npm start
 
 The local endpoint is `ws://localhost:8080`. Android production clients deliberately require `wss://`; use a TLS-terminating reverse proxy or a hosting platform that provides HTTPS/WSS.
 
+## Container deployment
+
+A minimal Dockerfile is included. Build and run it from this directory:
+
+```sh
+docker build -t nexor-signaling .
+docker run --rm -p 8080:8080 nexor-signaling
+```
+
+The service exposes `GET /health` for hosting-platform health checks. Put the container behind a hosting provider's TLS endpoint or a reverse proxy that supports WebSocket upgrades; the Android app must use the resulting `wss://` URL. Do not expose the container's plain `ws://` endpoint directly to the public internet.
+
 ## Important deployment requirement
-The Android client currently requires a deployed secure WebSocket URL. Set it in the app's connection setup when wiring the UI. Do not put credentials or private keys in this repository. This repository does not yet include a hosted signaling endpoint.
+The Android client still requires a deployed secure WebSocket URL. The container is deployment-ready but is not deployed by this repository. Set the resulting `wss://` endpoint in app connection setup when wiring the chat UI. Do not put credentials or private keys in this repository.
 
 ## Security limitations
 - The room token is a bearer invitation; anyone who obtains it may attempt to join before the intended peer. Use a fresh cryptographically random token per connection and share it privately.
