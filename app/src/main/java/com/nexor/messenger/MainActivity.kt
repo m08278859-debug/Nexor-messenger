@@ -160,7 +160,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var pendingKeyChange by remember { mutableStateOf<ContactIdentityBundle?>(null) }
     var localIdentityBundleJson by remember { mutableStateOf("") }
     var localIdentityStatus by remember { mutableStateOf("") }
-    var signalingUrl by remember { mutableStateOf("") }
+    var signalingUrl by remember { mutableStateOf(DEFAULT_SIGNALING_URL) }
     var roomToken by remember { mutableStateOf("") }
     var initiator by remember { mutableStateOf(true) }
     var p2pStatus by remember { mutableStateOf("Не подключено") }
@@ -386,7 +386,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             Column(Modifier.padding(18.dp)) {
                 Text("P2P-переписка", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
-                Text("Соединение напрямую между устройствами. Нужен проверенный контакт, одинаковый одноразовый токен комнаты и сервер сигналинга с WSS. Сервер передаёт только параметры WebRTC, не сообщения.")
+                Text("Сигналинг Nexor уже настроен. Адрес можно оставить стандартным или заменить своим WSS-сервером. Сервер помогает устройствам установить P2P-соединение и не пересылает текст переписки.")
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = signalingUrl,
@@ -611,7 +611,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     Text("• Профиль хранится в зашифрованном виде в приватном хранилище приложения; ключ создаёт Android Keystore.")
                     Text("• Пароль панели администратора хранится как солёный PBKDF2-HMAC-SHA256-верификатор, а не как открытый текст.")
                     Text("• Проверка текста и ссылок выполняется локально эвристиками; она может ошибаться и не является антивирусом.")
-                    Text("• Интерфейс переписки пока не подключён. В рабочей ветке реализованы WebRTC-сессия, криптографический конверт, подписанные подтверждения доставки и повторы. Есть ручная сверка SHA-256-отпечатка и локальное хранилище доверенных ключей. Нет размещённого сигналинг-адреса и теста на двух телефонах.")
+                    Text("• В этой ветке подключены WebRTC-сессия, криптографический конверт, подписанные подтверждения доставки и повторы. Сигналинг-сервер Nexor размещён и его внутренняя проверка доступности прошла. Реальное соединение и доставку между двумя телефонами ещё нужно проверить.")
                     Text("• Локальный пароль администратора не защищает сервер и может быть обойдён при модификации приложения или компрометации устройства.")
                     Text("Не отправляй секретные данные через эту тестовую сборку.")
                 }
@@ -642,7 +642,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
 }
 
 
-private fun stableConversationId(firstUserId: String, secondUserId: String): String {
+private const val DEFAULT_SIGNALING_URL = "wss://nexor-signaling-production-11ee73a2.up.railway.app"\n\nprivate fun stableConversationId(firstUserId: String, secondUserId: String): String {
     val canonical = listOf(firstUserId, secondUserId).sorted().joinToString(":")
     return MessageDigest.getInstance("SHA-256")
         .digest(canonical.toByteArray(Charsets.UTF_8))
