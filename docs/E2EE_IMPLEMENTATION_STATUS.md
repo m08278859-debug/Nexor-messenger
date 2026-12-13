@@ -8,14 +8,14 @@ Status: **experimental P2P encrypted messaging prototype; not production-ready a
 - Persistent encryption and ECDSA P-256 signing identities protected through Android Keystore-backed key storage.
 - Signed encrypted message envelopes binding version, message ID, sender ID, recipient ID, conversation ID, timestamp, and ciphertext.
 - Verification with a locally trusted contact signing key before decryption.
-- Manual public contact bundle import and full SHA-256 fingerprint comparison; key changes require explicit re-verification.
+- Manual public contact bundle import, full SHA-256 fingerprint comparison, local listing of verified contacts, and explicit re-verification for key changes.
 - Encrypted/authenticated local trusted-contact records.
 - WebRTC reliable/ordered data channel and WSS signaling client.
 - Node signaling server deployed to Railway. It forwards offer/answer/ICE candidates only and does not implement message storage or delivery.
 - Message session integration: encrypt, sign, send, verify, decrypt, persist local history, signed delivery receipt, replay/duplicate handling, and retry pending messages.
-- Android UI for local profile, key bundle export, contact import/verification, P2P setup, text chat bubbles, delivery states, and retry.
+- Android UI for local profile, key bundle export, contact import/verification and saved-contact selection, P2P setup, text chat bubbles, delivery states, and retry.
 - Small attachment codec and UI: up to 96 KiB, encoded inside the normal message payload, saved via Android document picker. Attachments are therefore protected by the same message encryption/signature path.
-- Optional local Android notifications for received messages while the P2P session is active.
+- Automatic on-device warnings before sending text containing possible secrets or risky URL structures; optional local Android notifications for received messages while the P2P session is active.
 - Unit tests for cryptographic envelope creation, recipient-only decryption, signature checks, tampering, contact trust, delivery receipts, and attachment payload validation.
 
 ## Open limitations
