@@ -555,6 +555,16 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     label = { Text("Одноразовый токен комнаты (32–64 hex)") },
                     singleLine = true
                 )
+                OutlinedButton(
+                    onClick = { roomToken = generateRoomToken() },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Создать одноразовое приглашение") }
+                if (roomToken.isNotBlank()) {
+                    SelectionContainer {
+                        Text("Код для второго устройства: $roomToken", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Text("Токен рассчитан на двух участников, одно использование и ограниченное время жизни комнаты. Передавай его только нужному собеседнику.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Я создаю соединение", modifier = Modifier.weight(1f))
@@ -895,6 +905,12 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     }
 }
 
+
+private fun generateRoomToken(): String {
+    val bytes = ByteArray(32)
+    SecureRandom().nextBytes(bytes)
+    return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+}
 
 private const val DEFAULT_SIGNALING_URL = "wss://nexor-signaling-production-11ee73a2.up.railway.app"
 
