@@ -98,6 +98,6 @@ class NexterDirectoryClient(
     }
 
     companion object {
-        const val BASE_URL = "https://nexor-signaling-production-11ee73a2.up.railway.app"
+        const val BASE_URL = BuildConfig.NEXTER_BACKEND_URL
     }
 }
