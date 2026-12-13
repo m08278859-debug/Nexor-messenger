@@ -1,0 +1,51 @@
+name: Cloudflare backend
+
+on:
+  push:
+    branches: [feature/remove-railway-cloudflare-p2p]
+    paths:
+      - "cloudflare-worker/**"
+      - ".github/workflows/cloudflare-worker.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "cloudflare-worker/**"
+      - ".github/workflows/cloudflare-worker.yml"
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm run check
+      - name: Validate Wrangler configuration
+        run: npx wrangler deploy --dry-run --outdir .wrangler-dry-run
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch'
+    needs: validate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Deploy backend
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: cloudflare-worker
+          command: deploy
