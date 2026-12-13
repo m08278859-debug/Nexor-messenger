@@ -200,6 +200,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var initiator by remember { mutableStateOf(true) }
     var p2pStatus by remember { mutableStateOf("Не подключено") }
     var p2pError by remember { mutableStateOf("") }
+    var p2pCreating by remember { mutableStateOf(false) }
     var chatDraft by remember { mutableStateOf("") }
     var sendWarningText by remember { mutableStateOf<String?>(null) }
     var sendWarningReasons by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -707,10 +708,14 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                             p2pError = "Сначала выбери и подтверди контакт."
                         } else {
                             p2pError = ""
+                            p2pCreating = true
+                            p2pSession?.close()
+                            p2pSession = null
+                            localPeerDescription = ""
+                            remotePeerDescription = ""
                             p2pStatus = "Подготавливаю защищённую P2P-сессию…"
                             coroutineScope.launch {
                                 try {
-                                    localPeerDescription = ""
                                     val session = withContext(Dispatchers.IO) {
                                         val cryptoIdentity = MessageCryptoIdentityStore(appContext).loadOrCreate()
                                         val signingIdentity = MessageSigningIdentityStore(appContext).loadOrCreate()
@@ -769,13 +774,15 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                 } catch (error: Exception) {
                                     p2pStatus = "Не подключено"
                                     p2pError = error.message ?: "Не удалось создать P2P-сессию."
+                                } finally {
+                                    p2pCreating = false
                                 }
                             }
                         }
                     },
-                    enabled = activeConversationId.isNotBlank() && p2pSession == null,
+                    enabled = activeConversationId.isNotBlank() && !p2pCreating,
                     modifier = Modifier.fillMaxWidth()
-                ) { Text(if (p2pSession == null) "Подключиться к выбранному контакту" else "Переподключить P2P") }
+                ) { Text(if (p2pCreating) "Создаю соединение…" else if (p2pSession == null) "Подключиться к выбранному контакту" else "Переподключить P2P") }
                 if (p2pSession != null) {
                     if (localPeerDescription.isNotBlank()) {
                         Text("Твой код подключения (скопируй и отправь собеседнику):", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
