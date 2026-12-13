@@ -472,14 +472,26 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                                 }
                                                 override fun onMessageReceived(message: ReceivedMessage) {
                                                     mainHandler.post {
-                                                        chatLines = chatLines + "${message.senderId}: ${message.plaintext}"
+                                                        coroutineScope.launch {
+                                                            val records = withContext(Dispatchers.IO) {
+                                                                history.readConversation(conversationId)
+                                                            }
+                                                            chatLines = formatChatHistory(records)
+                                                        }
                                                     }
                                                 }
                                                 override fun onMessageRejected(reason: String) {
                                                     mainHandler.post { p2pError = "Сообщение отклонено: $reason" }
                                                 }
                                                 override fun onDeliveryConfirmed(messageId: String) {
-                                                    mainHandler.post { chatLines = chatLines + "✓ Доставлено: $messageId" }
+                                                    mainHandler.post {
+                                                        coroutineScope.launch {
+                                                            val records = withContext(Dispatchers.IO) {
+                                                                history.readConversation(conversationId)
+                                                            }
+                                                            chatLines = formatChatHistory(records)
+                                                        }
+                                                    }
                                                 }
                                             }
                                         )
@@ -487,16 +499,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                     }
                                     p2pSession = result.first
                                     activeConversationId = result.second
-                                    chatLines = result.third.map { record ->
-                                        val prefix = if (record.direction == MessageDirection.OUTGOING) "Я" else record.senderId
-                                        val suffix = when (record.deliveryState) {
-                                            MessageDeliveryState.DELIVERED -> " · доставлено"
-                                            MessageDeliveryState.PENDING -> " · ожидает отправки"
-                                            MessageDeliveryState.SENT_TO_TRANSPORT -> " · ожидает подтверждения"
-                                            MessageDeliveryState.RECEIVED -> ""
-                                        }
-                                        "$prefix: ${record.plaintext}$suffix"
-                                    }
+                                    chatLines = formatChatHistory(result.third)
                                     if (p2pStatus != "DATA_CHANNEL_OPEN") p2pStatus = "Сессия создана; ожидаю соединения"
                                     if (p2pStatus == "DATA_CHANNEL_OPEN") {
                                         withContext(Dispatchers.IO) { result.first.retryPending() }
@@ -613,8 +616,11 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                     chatDraft = ""
                                     coroutineScope.launch {
                                         try {
-                                            val accepted = withContext(Dispatchers.IO) { session.send(text) }
-                                            chatLines = chatLines + if (accepted) "Я: $text · ожидает подтверждения" else "Я: $text · сохранено, ожидает соединения"
+                                            withContext(Dispatchers.IO) { session.send(text) }
+                                            val records = withContext(Dispatchers.IO) {
+                                                EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId)
+                                            }
+                                            chatLines = formatChatHistory(records)
                                         } catch (error: Exception) {
                                             p2pError = error.message ?: "Не удалось сохранить сообщение."
                                         }
@@ -720,6 +726,18 @@ private fun stableConversationId(firstUserId: String, secondUserId: String): Str
         .digest(canonical.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 }
+
+private fun formatChatHistory(records: List<LocalMessageRecord>): List<String> =
+    records.map { record ->
+        val prefix = if (record.direction == MessageDirection.OUTGOING) "Я" else record.senderId
+        val suffix = when (record.deliveryState) {
+            MessageDeliveryState.DELIVERED -> " · доставлено"
+            MessageDeliveryState.PENDING -> " · ожидает отправки"
+            MessageDeliveryState.SENT_TO_TRANSPORT -> " · ожидает подтверждения"
+            MessageDeliveryState.RECEIVED -> ""
+        }
+        "$prefix: ${record.plaintext}$suffix"
+    }
 
 @Composable
 private fun StatusLine(label: String, status: String) {
