@@ -1,63 +1,52 @@
 package com.nexor.messenger
 
-import android.content.Context
-import android.util.Base64
-import java.security.MessageDigest
-import java.security.SecureRandom
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 /**
- * Local prototype gate for the owner screen.
- * This is not server-side authorization and can be bypassed by a modified APK.
- * Never store or commit the owner's password.
+ * Server-verified owner sign-in. No password or verifier is embedded in the APK.
+ * The short-lived token is held only in memory for this app process.
  */
-class AdminCredentialStore(context: Context) {
-    private val prefs = context.getSharedPreferences("nexor_admin_gate", Context.MODE_PRIVATE)
+class AdminCredentialStore {
+    private val http = OkHttpClient.Builder()
+        .callTimeout(15, TimeUnit.SECONDS)
+        .build()
+    @Volatile private var sessionToken: String? = null
 
-    fun isConfigured(): Boolean = prefs.contains(SALT_KEY) && prefs.contains(HASH_KEY)
-
-    fun setPassword(password: CharArray) {
-        require(password.size >= 12) { "Use at least 12 characters" }
-        val salt = ByteArray(SALT_BYTES).also(SecureRandom()::nextBytes)
-        val verifier = derive(password, salt)
-        check(prefs.edit()
-            .putString(SALT_KEY, Base64.encodeToString(salt, Base64.NO_WRAP))
-            .putString(HASH_KEY, Base64.encodeToString(verifier, Base64.NO_WRAP))
-            .commit())
-        password.fill('\u0000')
-    }
-
-    fun verify(password: CharArray): Boolean {
-        val saltText = prefs.getString(SALT_KEY, null) ?: return false
-        val hashText = prefs.getString(HASH_KEY, null) ?: return false
-        return try {
-            val salt = Base64.decode(saltText, Base64.NO_WRAP)
-            val expected = Base64.decode(hashText, Base64.NO_WRAP)
-            val actual = derive(password, salt)
-            MessageDigest.isEqual(expected, actual)
-        } catch (_: Exception) {
-            false
-        } finally {
-            password.fill('\u0000')
+    fun login(password: CharArray): Boolean {
+        require(password.size >= 12) { "Password must contain at least 12 characters." }
+        val value = String(password)
+        password.fill('\\u0000')
+        val payload = JSONObject().put("password", value).toString()
+        val request = Request.Builder()
+            .url("${BASE_URL}/v1/admin/auth/login")
+            .post(payload.toRequestBody(JSON_TYPE))
+            .header("Accept", "application/json")
+            .build()
+        http.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            val json = runCatching { JSONObject(body) }.getOrNull()
+            if (!response.isSuccessful || json?.optBoolean("authenticated") != true) {
+                val reason = when (json?.optString("error")) {
+                    "ADMIN_AUTH_NOT_CONFIGURED" -> "Серверная авторизация владельца ещё не настроена."
+                    "ADMIN_LOGIN_RATE_LIMITED" -> "Слишком много попыток. Попробуй позже."
+                    else -> "Неверный пароль администратора."
+                }
+                throw IllegalStateException(reason)
+            }
+            sessionToken = json.getString("token")
+            return true
         }
     }
 
-    private fun derive(password: CharArray, salt: ByteArray): ByteArray {
-        val spec = PBEKeySpec(password, salt, ITERATIONS, KEY_BITS)
-        return try {
-            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-                .generateSecret(spec).encoded
-        } finally {
-            spec.clearPassword()
-        }
-    }
+    fun clearSession() { sessionToken = null }
 
-    private companion object {
-        const val SALT_KEY = "admin_salt_v1"
-        const val HASH_KEY = "admin_verifier_v1"
-        const val SALT_BYTES = 16
-        const val ITERATIONS = 310_000
-        const val KEY_BITS = 256
+    companion object {
+        private const val BASE_URL = NexterDirectoryClient.BASE_URL
+        private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

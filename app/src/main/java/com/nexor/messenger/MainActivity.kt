@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
                         initialInviteId = incomingInviteId,
                         onSaveProfile = store::save,
                         onResetProfile = store::clear,
-                        adminStore = AdminCredentialStore(applicationContext),
+                        adminStore = AdminCredentialStore(),
                         trustedContactStore = TrustedContactStore(applicationContext)
                     )
                 }
@@ -388,28 +388,34 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         Button(onClick = { adminDialog = true; adminPassword = ""; adminError = "" }, modifier = Modifier.fillMaxWidth()) { Text("Панель администратора") }
         if (adminDialog) {
             AlertDialog(
-                onDismissRequest = { adminDialog = false; adminPassword = "" },
-                title = { Text(if (adminUnlocked) "Панель администратора" else if (adminStore.isConfigured()) "Вход администратора" else "Создание пароля владельца") },
+                onDismissRequest = { adminDialog = false; adminPassword = ""; if (adminUnlocked) adminStore.clearSession() },
+                title = { Text(if (adminUnlocked) "Панель администратора" else "Вход владельца") },
                 text = {
                     Column {
-                        Text(if (adminUnlocked) "Локальная панель владельца. Она не читает личные сообщения и не может расшифровывать сквозно зашифрованные переписки. Здесь можно будет разместить жалобы пользователей и технические события." else if (adminStore.isConfigured()) "Введите пароль владельца." else "Задайте пароль длиной не менее 12 символов. Он останется на этом устройстве; не отправляйте его в чат и не сохраняйте в GitHub.")
+                        Text(if (adminUnlocked) "Авторизация подтверждена сервером. Панель не получает скрытый доступ к личным перепискам и не расшифровывает E2EE-сообщения." else "Введите пароль владельца. Он проверяется сервером Nexter; создать новую учётную запись администратора из приложения нельзя.")
                         if (!adminUnlocked) {
                             Spacer(Modifier.height(10.dp))
-                            OutlinedTextField(value = adminPassword, onValueChange = { adminPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Пароль администратора") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                            OutlinedTextField(value = adminPassword, onValueChange = { adminPassword = it.take(256) }, modifier = Modifier.fillMaxWidth(), label = { Text("Пароль администратора") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
                         }
                         if (adminError.isNotBlank()) Text(adminError, color = MaterialTheme.colorScheme.error)
                     }
                 },
                 confirmButton = {
-                    if (adminUnlocked) TextButton(onClick = { adminUnlocked = false; adminDialog = false }) { Text("Закрыть") }
+                    if (adminUnlocked) TextButton(onClick = { adminStore.clearSession(); adminUnlocked = false; adminDialog = false }) { Text("Закрыть") }
                     else TextButton(onClick = {
-                        try {
-                            if (adminStore.isConfigured()) {
-                                if (adminStore.verify(adminPassword.toCharArray())) { adminUnlocked = true; adminError = "" } else adminError = "Неверный пароль."
-                            } else { adminStore.setPassword(adminPassword.toCharArray()); adminUnlocked = true; adminError = "" }
-                            adminPassword = ""
-                        } catch (_: Exception) { adminError = "Не удалось сохранить пароль. Минимум 12 символов." }
-                    }, enabled = adminPassword.length >= if (adminStore.isConfigured()) 1 else 12) { Text(if (adminStore.isConfigured()) "Войти" else "Сохранить пароль") }
+                        val candidate = adminPassword
+                        adminPassword = ""
+                        adminError = "Проверка пароля…"
+                        coroutineScope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { adminStore.login(candidate.toCharArray()) }
+                                adminUnlocked = true
+                                adminError = ""
+                            } catch (error: Exception) {
+                                adminError = error.message ?: "Не удалось проверить пароль."
+                            }
+                        }
+                    }, enabled = adminPassword.length >= 12) { Text("Войти") }
                 },
                 dismissButton = { if (!adminUnlocked) TextButton(onClick = { adminDialog = false; adminPassword = "" }) { Text("Отмена") } }
             )

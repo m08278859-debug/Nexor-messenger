@@ -17,10 +17,10 @@ async function freePort() {
   return port;
 }
 
-async function startServer(dataFile, storageReady = true) {
+async function startServer(dataFile, storageReady = true, extraEnv = {}) {
   const port = await freePort();
   const child = spawn(process.execPath, [serverFile], {
-    env: { ...process.env, PORT: String(port), DIRECTORY_DATA_FILE: dataFile, DIRECTORY_STORAGE_READY: String(storageReady) },
+    env: { ...process.env, PORT: String(port), DIRECTORY_DATA_FILE: dataFile, DIRECTORY_STORAGE_READY: String(storageReady), ...extraEnv },
     stdio: ["ignore", "pipe", "pipe"]
   });
   const base = `http://127.0.0.1:${port}`;
@@ -148,6 +148,30 @@ test("directory refuses registration until persistent storage is enabled", async
     });
     assert.equal(response.status, 503);
     assert.equal((await response.json()).error, "DIRECTORY_STORAGE_NOT_CONFIGURED");
+  } finally {
+    await stopServer(running.child);
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("owner admin login is server-verified and rate limited", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nexter-admin-auth-"));
+  const password = "Correct-Horse-Battery-42";
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(password, salt, 32, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+  const running = await startServer(path.join(directory, "directory.json"), true, {
+    NEXTER_ADMIN_PASSWORD_HASH: "scrypt$" + salt.toString("base64url") + "$" + hash.toString("base64url"),
+    NEXTER_ADMIN_TOKEN_SECRET: crypto.randomBytes(48).toString("base64url")
+  });
+  try {
+    const wrong = await post(running.base, "/v1/admin/auth/login", { password: "Wrong-Password-123" });
+    assert.equal(wrong.status, 401);
+    const correct = await post(running.base, "/v1/admin/auth/login", { password });
+    assert.equal(correct.status, 200);
+    const body = await correct.json();
+    assert.equal(body.authenticated, true);
+    assert.equal(typeof body.token, "string");
+    assert.equal(body.expiresInSeconds, 28800);
   } finally {
     await stopServer(running.child);
     fs.rmSync(directory, { recursive: true, force: true });

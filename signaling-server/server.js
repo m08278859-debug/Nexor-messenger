@@ -21,6 +21,46 @@ const rooms = new Map();
 const consumedRoomTokens = new Map();
 const directoryChallenges = new Map();
 const directoryRate = new Map();
+const adminLoginRate = new Map();
+const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const ADMIN_LOGIN_MAX_ATTEMPTS = 5;
+
+function verifyAdminPassword(password) {
+  const configured = process.env.NEXTER_ADMIN_PASSWORD_HASH || "";
+  const parts = configured.split("$");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  try {
+    const salt = Buffer.from(parts[1], "base64url");
+    const expected = Buffer.from(parts[2], "base64url");
+    if (salt.length < 16 || expected.length !== 32) return false;
+    const actual = crypto.scryptSync(password, salt, 32, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+    return crypto.timingSafeEqual(expected, actual);
+  } catch { return false; }
+}
+
+function issueAdminToken() {
+  const secret = process.env.NEXTER_ADMIN_TOKEN_SECRET || "";
+  if (Buffer.byteLength(secret) < 32) return null;
+  const now = Math.floor(Date.now() / 1000);
+  const payload = Buffer.from(JSON.stringify({ sub: "owner", iat: now, exp: now + 8 * 60 * 60 })).toString("base64url");
+  const signature = crypto.createHmac("sha256", secret).update(payload).digest("base64url");
+  return payload + "." + signature;
+}
+
+function allowAdminLogin(request, response) {
+  const ip = request.socket.remoteAddress || "unknown";
+  const now = Date.now();
+  let bucket = adminLoginRate.get(ip);
+  if (!bucket || now - bucket.startedAt >= ADMIN_LOGIN_WINDOW_MS) {
+    bucket = { startedAt: now, count: 0 };
+    adminLoginRate.set(ip, bucket);
+  }
+  bucket.count += 1;
+  if (bucket.count <= ADMIN_LOGIN_MAX_ATTEMPTS) return true;
+  sendJson(response, 429, { error: "ADMIN_LOGIN_RATE_LIMITED", message: "Too many attempts. Try again later." });
+  return false;
+}
+
 
 function loadDirectory() {
   try {
@@ -137,6 +177,29 @@ const server = http.createServer(async (request, response) => {
   if (request.method === "GET" && url.pathname === "/health") {
     sendJson(response, 200, { status: "ok", service: "nexor-signaling", directoryProfiles: directory.size });
     return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/v1/admin/auth/login") {
+    if (!allowAdminLogin(request, response)) return;
+    try {
+      const body = await readJson(request);
+      const password = typeof body.password === "string" ? body.password : "";
+      if (password.length < 12 || password.length > 256) {
+        return sendJson(response, 401, { error: "INVALID_ADMIN_CREDENTIALS" });
+      }
+      if (!process.env.NEXTER_ADMIN_PASSWORD_HASH || !process.env.NEXTER_ADMIN_TOKEN_SECRET) {
+        return sendJson(response, 503, { error: "ADMIN_AUTH_NOT_CONFIGURED", message: "Owner authentication is not configured on the server." });
+      }
+      if (!verifyAdminPassword(password)) {
+        return sendJson(response, 401, { error: "INVALID_ADMIN_CREDENTIALS" });
+      }
+      const token = issueAdminToken();
+      if (!token) return sendJson(response, 503, { error: "ADMIN_AUTH_NOT_CONFIGURED" });
+      adminLoginRate.delete(request.socket.remoteAddress || "unknown");
+      return sendJson(response, 200, { authenticated: true, token, expiresInSeconds: 28800 });
+    } catch (error) {
+      return sendJson(response, error.status || 400, { error: "INVALID_REQUEST", message: error.message });
+    }
   }
 
   if (url.pathname.startsWith("/v1/directory/")) {
