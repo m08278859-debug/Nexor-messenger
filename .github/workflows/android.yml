@@ -2,7 +2,7 @@ name: Android build
 
 on:
   push:
-    branches: [ "main", "feature/e2ee-message-core", "feature/nexter-ui-refresh" ]
+    branches: [ "main", "feature/e2ee-message-core", "feature/nexter-ui-refresh", "feature/remove-railway-cloudflare-p2p" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -25,7 +25,7 @@ jobs:
       - name: Run unit tests
         run: gradle testDebugUnitTest
       - name: Build debug APK
-        run: gradle assembleDebug
+        run: gradle assembleDebug -PNEXTER_BACKEND_URL="${{ vars.NEXTER_BACKEND_URL || 'https://nexter-messenger.workers.dev' }}"
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
