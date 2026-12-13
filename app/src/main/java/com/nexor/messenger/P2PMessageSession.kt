@@ -4,11 +4,9 @@ import android.content.Context
 import java.util.UUID
 
 /**
- * Connects the P2P data channel to the existing signed-encrypted message pipeline.
- *
- * The caller must load keysets and invoke this class off the UI thread, supply public
- * keys verified against the contact safety fingerprint, and own the UI/local history.
- * No plaintext is passed to the signaling service.
+ * Connects WebRTC to signed/encrypted messages and per-device encrypted history.
+ * Load keysets and create this session off the UI thread. Supplied public keys must
+ * already have been verified against the contact safety fingerprint.
  */
 class P2PMessageSession(
     context: Context,
@@ -53,7 +51,19 @@ class P2PMessageSession(
                         expectedRecipientId = localUserId,
                         expectedConversationId = conversationId
                     )
-                    historyStore.save(LocalMessageRecord(\n                        messageId = received.messageId,\n                        conversationId = received.conversationId,\n                        senderId = received.senderId,\n                        recipientId = received.recipientId,\n                        createdAtEpochMillis = received.createdAtEpochMillis,\n                        plaintext = received.plaintext,\n                        direction = MessageDirection.INCOMING,\n                        deliveryState = MessageDeliveryState.RECEIVED\n                    ))\n                    listener.onMessageReceived(received)
+                    historyStore.save(
+                        LocalMessageRecord(
+                            messageId = received.messageId,
+                            conversationId = received.conversationId,
+                            senderId = received.senderId,
+                            recipientId = received.recipientId,
+                            createdAtEpochMillis = received.createdAtEpochMillis,
+                            plaintext = received.plaintext,
+                            direction = MessageDirection.INCOMING,
+                            deliveryState = MessageDeliveryState.RECEIVED
+                        )
+                    )
+                    listener.onMessageReceived(received)
                 } catch (error: Exception) {
                     // Never expose malformed, unauthenticated or undecryptable content.
                     listener.onMessageRejected(error.message ?: "MESSAGE_REJECTED")
@@ -63,9 +73,8 @@ class P2PMessageSession(
     )
 
     /**
-     * Encrypts and signs locally, then sends only the encoded ciphertext envelope.
-     * A true result means accepted by the local WebRTC data channel, not confirmed
-     * delivered or stored by the remote app.
+     * Encrypts/signs before transport and saves a local copy. true means accepted
+     * by the local WebRTC data channel, not confirmed delivered to the remote app.
      */
     fun send(plaintext: String): Boolean {
         require(plaintext.isNotBlank()) { "Message cannot be empty" }
@@ -79,7 +88,34 @@ class P2PMessageSession(
             recipientEncryptionPublicKeyJson = remoteEncryptionPublicKeyJson,
             senderSigningIdentity = localSigningIdentity
         )
-        historyStore.save(LocalMessageRecord(\n            messageId = envelope.messageId,\n            conversationId = conversationId,\n            senderId = localUserId,\n            recipientId = remoteUserId,\n            createdAtEpochMillis = envelope.createdAtEpochMillis,\n            plaintext = plaintext,\n            direction = MessageDirection.OUTGOING,\n            deliveryState = MessageDeliveryState.PENDING\n        ))\n        val accepted = transport.sendEnvelope(envelope)\n        if (accepted) historyStore.save(LocalMessageRecord(\n            messageId = envelope.messageId,\n            conversationId = conversationId,\n            senderId = localUserId,\n            recipientId = remoteUserId,\n            createdAtEpochMillis = envelope.createdAtEpochMillis,\n            plaintext = plaintext,\n            direction = MessageDirection.OUTGOING,\n            deliveryState = MessageDeliveryState.SENT_TO_TRANSPORT\n        ))\n        return accepted
+        historyStore.save(
+            LocalMessageRecord(
+                messageId = envelope.messageId,
+                conversationId = conversationId,
+                senderId = localUserId,
+                recipientId = remoteUserId,
+                createdAtEpochMillis = envelope.createdAtEpochMillis,
+                plaintext = plaintext,
+                direction = MessageDirection.OUTGOING,
+                deliveryState = MessageDeliveryState.PENDING
+            )
+        )
+        val accepted = transport.sendEnvelope(envelope)
+        if (accepted) {
+            historyStore.save(
+                LocalMessageRecord(
+                    messageId = envelope.messageId,
+                    conversationId = conversationId,
+                    senderId = localUserId,
+                    recipientId = remoteUserId,
+                    createdAtEpochMillis = envelope.createdAtEpochMillis,
+                    plaintext = plaintext,
+                    direction = MessageDirection.OUTGOING,
+                    deliveryState = MessageDeliveryState.SENT_TO_TRANSPORT
+                )
+            )
+        }
+        return accepted
     }
 
     fun close() = transport.close()
