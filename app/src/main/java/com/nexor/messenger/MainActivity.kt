@@ -182,6 +182,8 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var p2pStatus by remember { mutableStateOf("Не подключено") }
     var p2pError by remember { mutableStateOf("") }
     var chatDraft by remember { mutableStateOf("") }
+    var sendWarningText by remember { mutableStateOf<String?>(null) }
+    var sendWarningReasons by remember { mutableStateOf<List<String>>(emptyList()) }
     var chatLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var activeConversationId by remember { mutableStateOf("") }
     var p2pSession by remember { mutableStateOf<P2PMessageSession?>(null) }
@@ -190,6 +192,21 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val appContext = LocalContext.current.applicationContext
     val coroutineScope = rememberCoroutineScope()
+    fun sendTextNow(text: String) {
+        val session = p2pSession ?: return
+        chatDraft = ""
+        coroutineScope.launch {
+            try {
+                withContext(Dispatchers.IO) { session.send(text) }
+                val records = withContext(Dispatchers.IO) {
+                    EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId)
+                }
+                chatLines = formatChatHistory(records)
+            } catch (error: Exception) {
+                p2pError = error.message ?: "Не удалось сохранить сообщение."
+            }
+        }
+    }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -257,6 +274,29 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 }
             }
         }
+    }
+    if (sendWarningText != null) {
+        AlertDialog(
+            onDismissRequest = { sendWarningText = null; sendWarningReasons = emptyList() },
+            title = { Text("Проверь сообщение перед отправкой") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    sendWarningReasons.forEach { Text("• $it", color = MaterialTheme.colorScheme.error) }
+                    Text("Проверка выполняется только на устройстве и может ошибаться. Она не является антивирусом и не гарантирует безопасность.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val text = sendWarningText
+                    sendWarningText = null
+                    sendWarningReasons = emptyList()
+                    if (!text.isNullOrBlank()) sendTextNow(text)
+                }) { Text("Всё равно отправить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { sendWarningText = null; sendWarningReasons = emptyList() }) { Text("Отмена") }
+            }
+        )
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Row(
@@ -724,19 +764,13 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                         Button(
                             onClick = {
                                 val text = chatDraft.trim()
-                                val session = p2pSession
-                                if (session != null && text.isNotEmpty()) {
-                                    chatDraft = ""
-                                    coroutineScope.launch {
-                                        try {
-                                            withContext(Dispatchers.IO) { session.send(text) }
-                                            val records = withContext(Dispatchers.IO) {
-                                                EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId)
-                                            }
-                                            chatLines = formatChatHistory(records)
-                                        } catch (error: Exception) {
-                                            p2pError = error.message ?: "Не удалось сохранить сообщение."
-                                        }
+                                if (p2pSession != null && text.isNotEmpty()) {
+                                    val warnings = messageSafetyWarnings(text)
+                                    if (warnings.isNotEmpty()) {
+                                        sendWarningText = text
+                                        sendWarningReasons = warnings
+                                    } else {
+                                        sendTextNow(text)
                                     }
                                 }
                             },
@@ -870,6 +904,18 @@ private fun postIncomingNotification(context: Context, senderId: String) {
         .setPriority(NotificationCompat.PRIORITY_DEFAULT)
         .build()
     runCatching { NotificationManagerCompat.from(context).notify(senderId.hashCode(), notification) }
+}
+
+private fun messageSafetyWarnings(text: String): List<String> {
+    val warnings = MessageSafetyChecks.findSensitiveData(text).map { it.explanation }.toMutableList()
+    val urls = Regex("""https?://[^\\s<>()]+""", RegexOption.IGNORE_CASE).findAll(text).map { it.value }.toList()
+    urls.forEach { url ->
+        val finding = MessageSafetyChecks.inspectUrl(url)
+        if (finding.shouldWarn) {
+            warnings += "Ссылка требует внимания: " + finding.risks.joinToString { it.name }
+        }
+    }
+    return warnings.distinct()
 }
 
 private fun chatBody(line: String): String {
