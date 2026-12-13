@@ -53,7 +53,11 @@ dependencies {
 
     // Pinned Java/libp2p stack candidate: includes Kademlia DHT and Android compatibility.
     // Runtime integration is added separately after the Android build and dependency graph are verified.
-    implementation("com.github.peergos:nabu:v0.7.9")
+    implementation("com.github.peergos:nabu:v0.7.9") {
+        // jvm-libp2p brings the newer jdk18on provider; keep only one Bouncy Castle family.
+        exclude(group = "org.bouncycastle", module = "bcprov-jdk15on")
+        exclude(group = "org.bouncycastle", module = "bcpkix-jdk15on")
+    }
 
     // WebRTC peer-to-peer data channels and WebSocket signaling transport.
     implementation("io.github.webrtc-sdk:android:150.7871.10")
