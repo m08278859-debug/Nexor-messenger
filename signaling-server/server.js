@@ -1,3 +1,4 @@
+const http = require("node:http");
 const { WebSocketServer, WebSocket } = require("ws");
 
 const PORT = Number(process.env.PORT || 8080);
@@ -9,7 +10,16 @@ const JOIN_TIMEOUT_MS = 15_000;
 const rooms = new Map();
 const consumedRoomTokens = new Map();
 
-const wss = new WebSocketServer({ port: PORT, maxPayload: MAX_SIGNAL_BYTES });
+const server = http.createServer((request, response) => {
+  if (request.method === "GET" && request.url === "/health") {
+    response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+    response.end(JSON.stringify({ status: "ok", service: "nexor-signaling" }));
+    return;
+  }
+  response.writeHead(404, { "content-type": "text/plain" });
+  response.end("Not found");
+});
+const wss = new WebSocketServer({ server, maxPayload: MAX_SIGNAL_BYTES });
 
 function send(socket, value) {
   if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value));
@@ -176,9 +186,9 @@ function shutdown() {
   clearInterval(heartbeat);
   clearInterval(cleanup);
   for (const room of rooms.values()) endRoom(room, "server-shutdown");
-  wss.close(() => process.exit(0));
+  wss.close(() => server.close(() => process.exit(0)));
 }
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 
-console.log(`Nexor signaling listening on port ${PORT}`);
+server.listen(PORT, "0.0.0.0", () => console.log(`Nexor signaling listening on port ${PORT}`));
