@@ -121,7 +121,21 @@ class P2PMessageSession(
                 trustedSenderSigningPublicKeyJson = trustedRemoteSigningPublicKeyJson,
                 expectedSenderId = remoteUserId,
                 expectedRecipientId = localUserId,
-                expectedConversationId = conversationId
+                expectedConversationId = conversationId,
+                persistBeforeReplayCommit = { accepted ->
+                    historyStore.save(
+                        LocalMessageRecord(
+                            messageId = accepted.messageId,
+                            conversationId = accepted.conversationId,
+                            senderId = accepted.senderId,
+                            recipientId = accepted.recipientId,
+                            createdAtEpochMillis = accepted.createdAtEpochMillis,
+                            plaintext = accepted.plaintext,
+                            direction = MessageDirection.INCOMING,
+                            deliveryState = MessageDeliveryState.RECEIVED
+                        )
+                    )
+                }
             )
         } catch (_: DuplicateMessageException) {
             // The first receipt may have been lost. The receiver already verified
@@ -130,18 +144,6 @@ class P2PMessageSession(
             return
         }
 
-        historyStore.save(
-            LocalMessageRecord(
-                messageId = received.messageId,
-                conversationId = received.conversationId,
-                senderId = received.senderId,
-                recipientId = received.recipientId,
-                createdAtEpochMillis = received.createdAtEpochMillis,
-                plaintext = received.plaintext,
-                direction = MessageDirection.INCOMING,
-                deliveryState = MessageDeliveryState.RECEIVED
-            )
-        )
         // A receipt means the recipient has durably saved its encrypted local copy.
         sendReceipt(received.messageId)
         listener.onMessageReceived(received)
