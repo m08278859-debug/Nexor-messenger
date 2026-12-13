@@ -16,7 +16,7 @@ class ContactIdentityBundleTest {
 
         assertTrue(original.sameIdentityAs(decoded))
         assertEquals(original.fingerprint(), decoded.fingerprint())
-        assertEquals(60, original.fingerprint().count { it.isLetterOrDigit() })
+        assertEquals(64, original.fingerprint().count { it.isLetterOrDigit() })
     }
 
     @Test
