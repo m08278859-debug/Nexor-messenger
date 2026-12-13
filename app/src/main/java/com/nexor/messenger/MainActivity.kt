@@ -1,6 +1,21 @@
 package com.nexor.messenger
 
 import android.os.Bundle
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.OpenableColumns
+import java.io.ByteArrayOutputStream
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -31,6 +46,7 @@ import java.security.SecureRandom
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        createNexorNotificationChannel(applicationContext)
         val store = LocalProfileStore(applicationContext)
         migrateLegacyProfile(store)
         val result = store.read()
@@ -169,8 +185,78 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var chatLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var activeConversationId by remember { mutableStateOf("") }
     var p2pSession by remember { mutableStateOf<P2PMessageSession?>(null) }
+    var notificationStatus by remember { mutableStateOf("") }
+    var attachmentToSave by remember { mutableStateOf<ChatAttachment?>(null) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val appContext = LocalContext.current.applicationContext
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationStatus = if (granted) "Уведомления разрешены." else "Разрешение на уведомления не выдано."
+    }
+    val attachmentPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                try {
+                    val session = p2pSession ?: error("Сначала подключись к контакту.")
+                    val name = withContext(Dispatchers.IO) {
+                        appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { cursor ->
+                                if (cursor.moveToFirst()) cursor.getString(0) else null
+                            } ?: uri.lastPathSegment ?: "attachment.bin"
+                    }
+                    val mime = appContext.contentResolver.getType(uri) ?: "application/octet-stream"
+                    val bytes = withContext(Dispatchers.IO) {
+                        val input = appContext.contentResolver.openInputStream(uri)
+                            ?: error("Не удалось открыть выбранный файл.")
+                        input.use { stream ->
+                            val output = ByteArrayOutputStream()
+                            val buffer = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val count = stream.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                require(total <= ChatAttachmentCodec.MAX_ATTACHMENT_BYTES) {
+                                    "Файл больше 96 КБ. Пока доступны небольшие вложения."
+                                }
+                                output.write(buffer, 0, count)
+                            }
+                            output.toByteArray()
+                        }
+                    }
+                    val payload = ChatAttachmentCodec.encode(name, mime, bytes)
+                    withContext(Dispatchers.IO) { session.send(payload) }
+                    val records = withContext(Dispatchers.IO) {
+                        EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId)
+                    }
+                    chatLines = formatChatHistory(records)
+                } catch (error: Exception) {
+                    p2pError = error.message ?: "Не удалось отправить вложение."
+                }
+            }
+        }
+    }
+    val attachmentSaveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val attachment = attachmentToSave
+        attachmentToSave = null
+        if (uri != null && attachment != null) {
+            coroutineScope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        appContext.contentResolver.openOutputStream(uri, "wt")?.use { it.write(attachment.bytes) }
+                            ?: error("Не удалось сохранить файл.")
+                    }
+                } catch (error: Exception) {
+                    p2pError = error.message ?: "Не удалось сохранить вложение."
+                }
+            }
+        }
+    }
     val coroutineScope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Row(
@@ -472,6 +558,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                                 }
                                                 override fun onMessageReceived(message: ReceivedMessage) {
                                                     mainHandler.post {
+                                                        postIncomingNotification(appContext, message.senderId)
                                                         coroutineScope.launch {
                                                             val records = withContext(Dispatchers.IO) {
                                                                 history.readConversation(conversationId)
@@ -569,11 +656,22 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                         )
                                     ) {
                                         Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                                            val body = chatBody(line)
+                                            val attachment = runCatching { ChatAttachmentCodec.decodeOrNull(body) }.getOrNull()
                                             Text(
-                                                line,
+                                                if (attachment != null) "📎 ${attachment.fileName} · ${attachment.bytes.size} байт" else body,
                                                 fontSize = 14.sp,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
+                                            if (attachment != null) {
+                                                TextButton(
+                                                    onClick = {
+                                                        attachmentToSave = attachment
+                                                        attachmentSaveLauncher.launch(attachment.fileName)
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                                                ) { Text("Сохранить файл") }
+                                            }
                                             if (outgoing && !statusOnly) {
                                                 Text(
                                                     when {
@@ -595,10 +693,25 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                         }
                     }
                     Spacer(Modifier.height(12.dp))
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        TextButton(onClick = { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
+                            Text("Включить уведомления")
+                        }
+                    }
+                    if (notificationStatus.isNotBlank()) {
+                        Text(notificationStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                    }
+                    Text("Вложения до 96 КБ. Уведомления работают, пока P2P-сессия активна; push при закрытом приложении ещё не настроен.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        OutlinedButton(
+                            onClick = { attachmentPicker.launch(arrayOf("*/*")) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)
+                        ) { Text("＋") }
+                        Spacer(Modifier.width(6.dp))
                         OutlinedTextField(
                             value = chatDraft,
                             onValueChange = { chatDraft = it.take(8_000) },
@@ -719,6 +832,48 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
 
 
 private const val DEFAULT_SIGNALING_URL = "wss://nexor-signaling-production-11ee73a2.up.railway.app"
+
+private const val NEXOR_NOTIFICATION_CHANNEL = "nexor_messages"
+
+private fun createNexorNotificationChannel(context: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val channel = NotificationChannel(
+            NEXOR_NOTIFICATION_CHANNEL,
+            "Сообщения Nexor",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply { description = "Уведомления о новых сообщениях Nexor" }
+        context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+}
+
+private fun postIncomingNotification(context: Context, senderId: String) {
+    if (Build.VERSION.SDK_INT >= 33 &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+    val intent = Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+    }
+    val pendingIntent = PendingIntent.getActivity(
+        context, 0, intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    val notification = NotificationCompat.Builder(context, NEXOR_NOTIFICATION_CHANNEL)
+        .setSmallIcon(android.R.drawable.sym_action_chat)
+        .setContentTitle("Nexor")
+        .setContentText("Новое сообщение от $senderId")
+        .setContentIntent(pendingIntent)
+        .setAutoCancel(true)
+        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .build()
+    runCatching { NotificationManagerCompat.from(context).notify(senderId.hashCode(), notification) }
+}
+
+private fun chatBody(line: String): String {
+    var body = line.substringAfter(": ", line)
+    listOf(" · доставлено", " · ожидает отправки", " · ожидает подтверждения").forEach {
+        body = body.removeSuffix(it)
+    }
+    return body
+}
 
 private fun stableConversationId(firstUserId: String, secondUserId: String): String {
     val canonical = listOf(firstUserId, secondUserId).sorted().joinToString(":")
