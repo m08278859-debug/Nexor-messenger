@@ -14,7 +14,7 @@ This service exchanges WebRTC offer/answer/ICE negotiation messages and hosts a 
 
 ## Persistent storage
 
-Set `DIRECTORY_DATA_FILE=/app/data/directory.json` and mount a Railway persistent volume at `/app/data`. Without that persistent volume, directory registrations may be lost when Railway replaces the container. Do not treat the directory as ready for public registration until the volume is mounted and a restart-persistence test passes.
+Set `DIRECTORY_DATA_FILE=/app/data/directory.json`, mount a Railway persistent volume at `/app/data`, and set `DIRECTORY_STORAGE_READY=true` only after verifying the volume is mounted. Without that persistent volume, directory registrations may be lost when Railway replaces the container. Do not treat the directory as ready for public registration until the volume is mounted and a restart-persistence test passes.
 
 ## Protocol
 - A client joins with a random 128-bit-or-stronger hex room token and a temporary peer ID.
