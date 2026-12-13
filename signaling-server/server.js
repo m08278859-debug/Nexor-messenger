@@ -16,6 +16,7 @@ const DIRECTORY_MAX_PROFILES = 100_000;
 const DIRECTORY_RATE_WINDOW_MS = 60_000;
 const DIRECTORY_RATE_MAX = 60;
 const DATA_FILE = process.env.DIRECTORY_DATA_FILE || path.join(__dirname, "data", "directory.json");
+const DIRECTORY_STORAGE_READY = process.env.DIRECTORY_STORAGE_READY === "true";
 const rooms = new Map();
 const consumedRoomTokens = new Map();
 const directoryChallenges = new Map();
@@ -177,6 +178,12 @@ const server = http.createServer(async (request, response) => {
           return sendJson(response, 401, { error: "INVALID_PROOF", message: "Profile ownership proof failed or expired." });
         }
 
+        if (!DIRECTORY_STORAGE_READY) {
+          return sendJson(response, 503, {
+            error: "DIRECTORY_STORAGE_NOT_CONFIGURED",
+            message: "Persistent directory storage has not been enabled for this service yet."
+          });
+        }
         const existing = directory.get(id);
         if (existing && existing.ownerPublicKey !== body.ownerPublicKey) {
           return sendJson(response, 409, { error: "ID_ALREADY_CLAIMED", message: "This Nexter ID is already registered to another device identity." });
