@@ -20,7 +20,7 @@ class AdminCredentialStore {
     fun login(password: CharArray): Boolean {
         require(password.size >= 12) { "Password must contain at least 12 characters." }
         val value = String(password)
-        password.fill('\u0000')
+        password.fill(0.toChar())
         val payload = JSONObject().put("password", value).toString()
         val request = Request.Builder()
             .url("${BASE_URL}/v1/admin/auth/login")
