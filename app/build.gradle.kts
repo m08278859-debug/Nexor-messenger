@@ -57,4 +57,6 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
+    // Android provides org.json at runtime; JVM unit tests need its regular implementation.
+    testImplementation("org.json:json:20240303")
 }
