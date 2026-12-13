@@ -12,8 +12,8 @@ import java.util.UUID
  */
 class P2PMessageSession(
     context: Context,
-    signalingUrl: String,
-    roomToken: String,
+    signalingUrl: String?,
+    roomToken: String?,
     localPeerId: String,
     initiator: Boolean,
     private val localUserId: String,
