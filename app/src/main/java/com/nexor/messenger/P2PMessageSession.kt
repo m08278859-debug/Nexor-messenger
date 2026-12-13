@@ -24,6 +24,7 @@ class P2PMessageSession(
     private val remoteEncryptionPublicKeyJson: String,
     private val trustedRemoteSigningPublicKeyJson: String,
     replayGuard: MessageReplayGuard,
+    private val historyStore: EncryptedMessageHistoryStore,
     private val listener: Listener
 ) {
     interface Listener {
@@ -52,7 +53,7 @@ class P2PMessageSession(
                         expectedRecipientId = localUserId,
                         expectedConversationId = conversationId
                     )
-                    listener.onMessageReceived(received)
+                    historyStore.save(LocalMessageRecord(\n                        messageId = received.messageId,\n                        conversationId = received.conversationId,\n                        senderId = received.senderId,\n                        recipientId = received.recipientId,\n                        createdAtEpochMillis = received.createdAtEpochMillis,\n                        plaintext = received.plaintext,\n                        direction = MessageDirection.INCOMING,\n                        deliveryState = MessageDeliveryState.RECEIVED\n                    ))\n                    listener.onMessageReceived(received)
                 } catch (error: Exception) {
                     // Never expose malformed, unauthenticated or undecryptable content.
                     listener.onMessageRejected(error.message ?: "MESSAGE_REJECTED")
@@ -78,7 +79,7 @@ class P2PMessageSession(
             recipientEncryptionPublicKeyJson = remoteEncryptionPublicKeyJson,
             senderSigningIdentity = localSigningIdentity
         )
-        return transport.sendEnvelope(envelope)
+        historyStore.save(LocalMessageRecord(\n            messageId = envelope.messageId,\n            conversationId = conversationId,\n            senderId = localUserId,\n            recipientId = remoteUserId,\n            createdAtEpochMillis = envelope.createdAtEpochMillis,\n            plaintext = plaintext,\n            direction = MessageDirection.OUTGOING,\n            deliveryState = MessageDeliveryState.PENDING\n        ))\n        val accepted = transport.sendEnvelope(envelope)\n        if (accepted) historyStore.save(LocalMessageRecord(\n            messageId = envelope.messageId,\n            conversationId = conversationId,\n            senderId = localUserId,\n            recipientId = remoteUserId,\n            createdAtEpochMillis = envelope.createdAtEpochMillis,\n            plaintext = plaintext,\n            direction = MessageDirection.OUTGOING,\n            deliveryState = MessageDeliveryState.SENT_TO_TRANSPORT\n        ))\n        return accepted
     }
 
     fun close() = transport.close()
