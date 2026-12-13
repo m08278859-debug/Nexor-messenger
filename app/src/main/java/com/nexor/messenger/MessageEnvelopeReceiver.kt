@@ -20,7 +20,8 @@ class MessageEnvelopeReceiver(
         trustedSenderSigningPublicKeyJson: String,
         expectedSenderId: String,
         expectedRecipientId: String,
-        expectedConversationId: String
+        expectedConversationId: String,
+        persistBeforeReplayCommit: (ReceivedMessage) -> Unit = {}
     ): ReceivedMessage {
         val envelope = SignedEncryptedMessageCodec.decode(encodedEnvelope)
 
@@ -40,9 +41,7 @@ class MessageEnvelopeReceiver(
             envelope.conversationId
         )
 
-        // Record only after successful signature verification and decryption.
-        replayGuard.remember(envelope.conversationId, envelope.messageId)
-        return ReceivedMessage(
+        val received = ReceivedMessage(
             messageId = envelope.messageId,
             senderId = envelope.senderId,
             recipientId = envelope.recipientId,
@@ -50,6 +49,11 @@ class MessageEnvelopeReceiver(
             createdAtEpochMillis = envelope.createdAtEpochMillis,
             plaintext = plaintext
         )
+        // Persist the recipient's local copy before committing replay state. If
+        // storage fails, the sender receives no ACK and a later retry can be tried.
+        persistBeforeReplayCommit(received)
+        replayGuard.remember(envelope.conversationId, envelope.messageId)
+        return received
     }
 }
 
