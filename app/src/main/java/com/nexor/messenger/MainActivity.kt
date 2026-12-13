@@ -46,6 +46,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -211,6 +212,8 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var chatLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var activeConversationId by remember { mutableStateOf("") }
     var p2pSession by remember { mutableStateOf<P2PMessageSession?>(null) }
+    var dhtSignalChannel by remember { mutableStateOf<DhtSignalingChannel?>(null) }
+    var dhtSignalApplied by remember { mutableStateOf(false) }
     var notificationStatus by remember { mutableStateOf("") }
     var attachmentToSave by remember { mutableStateOf<ChatAttachment?>(null) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -235,6 +238,30 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             Thread({ dhtDiscovery.close() }, "Nexor-DHT-stop").start()
         }
     }
+
+    LaunchedEffect(p2pSession, dhtSignalChannel) {
+        val session = p2pSession ?: return@LaunchedEffect
+        val channel = dhtSignalChannel ?: return@LaunchedEffect
+        dhtSignalApplied = false
+        while (true) {
+            if (!dhtSignalApplied) {
+                try {
+                    val remoteDescription = withContext(Dispatchers.IO) {
+                        channel.pollRemoteDescription()
+                    }
+                    if (remoteDescription != null && session.applyRemoteDescription(remoteDescription)) {
+                        remotePeerDescription = remoteDescription
+                        dhtSignalApplied = true
+                        p2pStatus = "SDP получен и проверен через DHT. Устанавливаю прямое P2P-соединение…"
+                    }
+                } catch (error: Exception) {
+                    p2pError = "DHT-сигналинг: " + (error.message ?: "временная ошибка")
+                }
+            }
+            delay(3_000)
+        }
+    }
+
     val avatarPrefs = remember(appContext) { appContext.getSharedPreferences("nexter_profile_ui", Context.MODE_PRIVATE) }
     val profilePrefs = remember(appContext) { appContext.getSharedPreferences("nexter_profile_details", Context.MODE_PRIVATE) }
     var profileDescription by remember { mutableStateOf(profilePrefs.getString("description", "").orEmpty()) }
@@ -599,7 +626,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     }
                     appContext.startActivity(Intent.createChooser(shareIntent, "Передать публичные ключи").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }, modifier = Modifier.fillMaxWidth()) { Text("Передать мой публичный набор") }
-                Text("Чтобы подтвердить личность собеседника, вставь его JSON-набор и сверь отпечаток. DHT-поиск ниже находит сетевые узлы по Nexter ID, но пока не загружает ключи и не создаёт соединение автоматически.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
+                Text("Чтобы подтвердить личность собеседника, вставь его JSON-набор и сверь отпечаток. DHT находит сетевые узлы по Nexter ID и используется для зашифрованного обмена WebRTC-сигналами; найденный узел сам по себе не считается подтверждением личности.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -777,7 +804,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     Text("Выбранный чат: " + trustedContacts.firstOrNull { stableConversationId(userId, it.nexorId) == activeConversationId }?.nexorId.orEmpty(), fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("Сервер сигналинга и каталог профилей не используются. Подключение без сервера: один участник включает «Я создаю соединение», создаёт сессию и отправляет свой JSON-код. Второй выключает переключатель, создаёт сессию, вставляет код и нажимает «Принять». Затем он отправляет свой ответный JSON, который первый участник тоже принимает.")
+                Text("Каталог профилей и обязательный сервер сигналинга не используются. Обмен WebRTC offer/answer выполняется через подписанные и зашифрованные IPNS-записи в распределённой DHT-сети. Если DHT недоступна или NAT не позволяет прямое соединение, автоматическое подключение может не сработать.")
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = remotePeerDescription, onValueChange = { remotePeerDescription = it.take(50000) }, modifier = Modifier.fillMaxWidth(), label = { Text("Вставь предложение/ответ собеседника") }, minLines = 3)
                 Spacer(Modifier.height(6.dp))
@@ -800,6 +827,8 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                             p2pCreating = true
                             p2pSession?.close()
                             p2pSession = null
+                            dhtSignalChannel = null
+                            dhtSignalApplied = false
                             localPeerDescription = ""
                             remotePeerDescription = ""
                             p2pStatus = "Подготавливаю защищённую P2P-сессию…"
@@ -808,6 +837,16 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                     val session = withContext(Dispatchers.IO) {
                                         val cryptoIdentity = MessageCryptoIdentityStore(appContext).loadOrCreate()
                                         val signingIdentity = MessageSigningIdentityStore(appContext).loadOrCreate()
+                                        val signalChannel = DhtSignalingChannel(
+                                            discovery = dhtDiscovery,
+                                            localUserId = userId,
+                                            remoteUserId = contact.nexorId,
+                                            conversationId = activeConversationId,
+                                            localEncryptionIdentity = cryptoIdentity,
+                                            remoteEncryptionPublicKeyJson = contact.encryptionPublicKeyJson,
+                                            localSigningIdentity = signingIdentity,
+                                            trustedRemoteSigningPublicKeyJson = contact.signingPublicKeyJson
+                                        )
                                         P2PMessageSession(
                                             context = appContext,
                                             initiator = initiator,
@@ -822,7 +861,19 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                             historyStore = EncryptedMessageHistoryStore(appContext),
                                             listener = object : P2PMessageSession.Listener {
                                                 override fun onLocalDescription(descriptionJson: String) {
-                                                    mainHandler.post { localPeerDescription = descriptionJson }
+                                                    mainHandler.post {
+                                                        localPeerDescription = descriptionJson
+                                                        coroutineScope.launch {
+                                                            try {
+                                                                val published = withContext(Dispatchers.IO) {
+                                                                    signalChannel.publishLocalDescription(descriptionJson)
+                                                                }
+                                                                p2pStatus = "SDP опубликован в DHT ($published узлов). Ожидаю собеседника…"
+                                                            } catch (error: Exception) {
+                                                                p2pError = "Не удалось опубликовать DHT-сигнал: " + (error.message ?: "ошибка")
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                                 override fun onConnectionState(state: String) {
                                                     mainHandler.post { p2pStatus = state }
@@ -853,6 +904,17 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                     }
                                     p2pSession?.close()
                                     p2pSession = session
+                                    dhtSignalChannel = DhtSignalingChannel(
+                                        discovery = dhtDiscovery,
+                                        localUserId = userId,
+                                        remoteUserId = contact.nexorId,
+                                        conversationId = activeConversationId,
+                                        localEncryptionIdentity = MessageCryptoIdentityStore(appContext).loadOrCreate(),
+                                        remoteEncryptionPublicKeyJson = contact.encryptionPublicKeyJson,
+                                        localSigningIdentity = MessageSigningIdentityStore(appContext).loadOrCreate(),
+                                        trustedRemoteSigningPublicKeyJson = contact.signingPublicKeyJson
+                                    )
+                                    dhtSignalApplied = false
                                     chatLines = withContext(Dispatchers.IO) {
                                         formatChatHistory(EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId))
                                     }
@@ -881,11 +943,13 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                         },
                         enabled = remotePeerDescription.isNotBlank(),
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Принять код собеседника") }
+                    ) { Text("Принять код вручную (резервный способ)") }
                     OutlinedButton(
                         onClick = {
                             p2pSession?.close()
                             p2pSession = null
+                            dhtSignalChannel = null
+                            dhtSignalApplied = false
                             localPeerDescription = ""
                             remotePeerDescription = ""
                             p2pStatus = "Отключено"
