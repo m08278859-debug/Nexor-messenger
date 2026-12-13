@@ -7,8 +7,8 @@ import android.util.Base64
 import io.ipfs.multiaddr.MultiAddress
 import io.ipfs.multihash.Multihash
 import io.libp2p.core.PeerId
-import io.libp2p.crypto.keys.Ed25519Kt
-import io.libp2p.core.crypto.KeyKt
+import io.libp2p.crypto.keys.generateEd25519KeyPair
+import io.libp2p.core.crypto.unmarshalPrivateKey
 import org.peergos.BlockRequestAuthoriser
 import org.peergos.EmbeddedIpfs
 import org.peergos.PeerAddresses
@@ -87,7 +87,7 @@ class DhtPeerDiscovery(context: Context) : AutoCloseable {
             PeerAddresses.fromHost(node.node)
         ).get(35, TimeUnit.SECONDS)
 
-        return node.node.getPeerId().toBase58()
+        return node.node.peerId.toBase58()
     }
 
     fun find(nexorId: String): List<PeerResult> {
@@ -129,10 +129,10 @@ class DhtPeerDiscovery(context: Context) : AutoCloseable {
             val ciphertext = packed.copyOfRange(GCM_IV_BYTES, packed.size)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateWrappingKey(), GCMParameterSpec(128, iv))
-            return KeyKt.unmarshalPrivateKey(cipher.doFinal(ciphertext))
+            return unmarshalPrivateKey(cipher.doFinal(ciphertext))
         }
 
-        val generated = Ed25519Kt.generateEd25519KeyPair().getFirst()
+        val generated = generateEd25519KeyPair().first
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateWrappingKey())
         val encrypted = cipher.doFinal(generated.bytes())
