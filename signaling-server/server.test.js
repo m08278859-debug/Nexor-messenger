@@ -20,7 +20,7 @@ async function freePort() {
 async function startServer(dataFile) {
   const port = await freePort();
   const child = spawn(process.execPath, [serverFile], {
-    env: { ...process.env, PORT: String(port), DIRECTORY_DATA_FILE: dataFile },
+    env: { ...process.env, PORT: String(port), DIRECTORY_DATA_FILE: dataFile, DIRECTORY_STORAGE_READY: "true" },
     stdio: ["ignore", "pipe", "pipe"]
   });
   const base = `http://127.0.0.1:${port}`;
