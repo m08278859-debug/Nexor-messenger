@@ -24,7 +24,15 @@ class WebRtcP2PTransport(
     localPeerId: String,
     private val initiator: Boolean,
     private val listener: Listener,
-    stunUrls: List<String> = listOf("stun:stun.l.google.com:19302")
+    // Multiple STUN endpoints improve ICE candidate discovery across different NATs.
+    // They do not provide TURN relaying and cannot guarantee connectivity on every carrier.
+    stunUrls: List<String> = listOf(
+        "stun:stun.l.google.com:19302",
+        "stun:stun1.l.google.com:19302",
+        "stun:stun2.l.google.com:19302",
+        "stun:stun3.l.google.com:19302",
+        "stun:stun4.l.google.com:19302"
+    )
 ) {
     interface Listener {
         fun onStateChanged(state: String)
