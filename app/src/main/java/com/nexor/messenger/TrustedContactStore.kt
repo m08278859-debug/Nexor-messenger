@@ -109,6 +109,20 @@ class TrustedContactStore(context: Context) {
     }
 
     @Synchronized
+    fun listAll(): List<ContactIdentityBundle> {
+        return directory.listFiles { file -> file.isFile && file.name.endsWith(".contact") }
+            .orEmpty()
+            .mapNotNull { file ->
+                runCatching {
+                    val wrapper = JSONObject(String(file.readBytes(), Charsets.UTF_8))
+                    find(wrapper.getString("nexorId"))
+                }.getOrNull()
+            }
+            .distinctBy { it.nexorId }
+            .sortedBy { it.nexorId }
+    }
+
+    @Synchronized
     fun remove(nexorId: String): Boolean = contactFile(nexorId).delete()
 
     private fun contactFile(nexorId: String): File {
