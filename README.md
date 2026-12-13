@@ -1,6 +1,6 @@
 # Nexor Messenger
 
-Android-first peer-to-peer messenger prototype. Current app version: **0.3.0**.
+Android-first peer-to-peer messenger prototype. Current Android app version: **0.6.0**.
 
 ## Implemented in the feature branch
 
@@ -20,6 +20,26 @@ Android-first peer-to-peer messenger prototype. Current app version: **0.3.0**.
 - Optional Android message notifications while the P2P session is active.
 - Local pre-send warnings for possible passwords, one-time codes, phone numbers, and suspicious URL structures; a separate on-device checker is also available.
 - GitHub Actions unit tests and debug APK build.
+- Experimental Rust cryptography core with a two-party ratchet test added to the CI workflow; its execution result must be checked before release.
+
+## Experimental vodozemac integration
+
+This feature branch adds an isolated Rust crate at `crypto-core/`, pinned to
+`vodozemac = 0.12.0` under the Apache License 2.0. The crate contains an
+experimental Olm account/key-bundle flow, pre-key session establishment,
+message encryption/decryption, encrypted ratchet-state pickles, and a
+two-party round-trip unit test.
+
+The app also includes a third-party attribution panel and the full Apache-2.0
+license text in `LICENSES/Apache-2.0.txt`.
+
+**This is not yet active chat encryption.** The Rust crate is not currently
+built into the Android APK, has no JNI bridge, is not wired to
+`P2PMessageSession`, and does not yet share identity/key-verification state
+with the existing trusted-contact system. The app's current message path still
+uses its earlier HPKE prototype. Do not claim that chat messages are protected
+by Olm/Double Ratchet until Android integration, persistence/key lifecycle,
+contact-key verification, replay handling, and real two-device tests pass.
 
 ## Known limitations — not production-ready
 
@@ -31,7 +51,7 @@ Android-first peer-to-peer messenger prototype. Current app version: **0.3.0**.
 - The directory is a discovery service, not an identity authority. A successful lookup does not prove that the profile belongs to the person you expect; always compare the complete safety fingerprint through a separate trusted channel.
 - There is no offline message mailbox/store-and-forward service. An offline recipient receives a message only after both peers reconnect and the sender retries.
 - The current screen is a prototype chat flow, not yet a full multi-conversation inbox with search, avatars, and profile pages.
-- This is not the Signal Protocol / Double Ratchet. The custom signed HPKE envelope is a prototype design and has not had an independent security audit.
+- The active Android message path is still the earlier signed HPKE prototype; the experimental vodozemac Olm/Double Ratchet crate is not yet integrated into the APK. The current message design has not had an independent security audit.
 - Local notifications do not mean the app maintains a background connection.
 
 Do not use this prototype for sensitive private conversations or describe it as a production-ready, independently audited E2EE messenger.
