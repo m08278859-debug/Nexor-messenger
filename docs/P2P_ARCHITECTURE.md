@@ -54,7 +54,7 @@ With strict P2P and no message relay/mailbox, a message cannot reach a recipient
 2. [Prototype added] WebSocket signaling forwards only offer/answer/ICE candidates; room tokens are 128-bit-or-stronger random values, rooms are limited to two peers and expire. Add production authentication, robust replay protection, deployment and operational abuse controls.
 3. Select a maintained application-level E2EE protocol/library and complete license/API review. DTLS alone is not the final E2EE design.
 4. Implement persistent device identity keys protected by Android Keystore where supported, QR verification, key-change warnings, and secure session state.
-5. [Transport foundation added] WebRTC reliable/ordered data channel and signed-envelope JSON codec exist. Still implement verified envelope receive/decrypt, message IDs, acknowledgements, retry, duplicate suppression, and encrypted local history.
+5. [Implemented in session layer] WebRTC reliable/ordered data channel, signed-envelope receive/decrypt, message IDs, duplicate suppression, encrypted local history, signed delivery receipts, and retry of unacknowledged outgoing messages. Still wire the session into the chat UI and validate on two devices.
 6. Test two independent Android devices on the same Wi-Fi and on different networks, including direct connectivity failure and TURN fallback.
 7. Test tampering, replay, wrong-peer identity, changed keys, app restart, network loss, and duplicate delivery.
 8. Update the in-app transparency panel only after each behavior is actually implemented and tested.
