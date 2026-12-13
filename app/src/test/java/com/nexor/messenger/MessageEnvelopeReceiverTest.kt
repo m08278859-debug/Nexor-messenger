@@ -39,6 +39,34 @@ class MessageEnvelopeReceiverTest {
     }
 
     @Test
+    fun replayStateIsNotCommittedWhenLocalPersistenceFails() {
+        val senderSigning = MessageSigningIdentity.generate()
+        val recipient = MessageCryptoIdentity.generate()
+        val guard = MemoryReplayGuard()
+        val envelope = SignedEncryptedMessage.create(
+            "message-persist", "sender-id", "recipient-id", "conversation-persist",
+            1_800_000_000_010L, "Сохрани меня", recipient.exportPublicKey(), senderSigning
+        )
+        val receiver = MessageEnvelopeReceiver(guard)
+        val encoded = SignedEncryptedMessageCodec.encode(envelope)
+
+        assertThrows(IllegalStateException::class.java) {
+            receiver.receive(
+                encoded, recipient, senderSigning.exportPublicKey(),
+                "sender-id", "recipient-id", "conversation-persist",
+                persistBeforeReplayCommit = { throw IllegalStateException("disk unavailable") }
+            )
+        }
+        org.junit.Assert.assertEquals(false, guard.contains("conversation-persist", "message-persist"))
+
+        val received = receiver.receive(
+            encoded, recipient, senderSigning.exportPublicKey(),
+            "sender-id", "recipient-id", "conversation-persist"
+        )
+        assertEquals("Сохрани меня", received.plaintext)
+    }
+
+    @Test
     fun rejectsEnvelopeSignedByUntrustedKey() {
         val sender = MessageSigningIdentity.generate()
         val impostor = MessageSigningIdentity.generate()
