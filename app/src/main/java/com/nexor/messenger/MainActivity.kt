@@ -29,6 +29,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -371,7 +372,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 }
                 Box(Modifier.size(54.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer).clickable { avatarPicker.launch(arrayOf("image/*")) }, contentAlignment = Alignment.Center) {
                     if (avatarBitmap != null) Image(bitmap = avatarBitmap, contentDescription = "Аватар профиля", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    else Text(nickname.take(1).uppercase(), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    else Image(painter = painterResource(id = R.drawable.ic_nexter_logo), contentDescription = "Аватар Nexter", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 }
                 Column {
                     Text(nickname, fontSize = 21.sp, fontWeight = FontWeight.Bold)
