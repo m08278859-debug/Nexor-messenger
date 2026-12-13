@@ -10,7 +10,8 @@ Olm Double Ratchet and Megolm protocols.
 - Source: https://github.com/matrix-org/vodozemac
 - Copyright: vodozemac contributors (see the upstream source-file notices)
 - License: Apache License, Version 2.0
-- License text: https://www.apache.org/licenses/LICENSE-2.0
+- Included license text: `LICENSES/Apache-2.0.txt`
+- Upstream license: https://github.com/matrix-org/vodozemac/blob/main/LICENSE
 
 This notice is attribution only. It does not transfer ownership of the Nexor
 brand or Nexor's original application code. The vodozemac component remains
