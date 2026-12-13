@@ -2,7 +2,7 @@ name: Signaling service checks
 
 on:
   push:
-    branches: [main, feature/e2ee-message-core]
+    branches: [main, feature/e2ee-message-core, feature/nexter-ui-refresh]
     paths:
       - "signaling-server/**"
       - ".github/workflows/signaling.yml"
@@ -22,9 +22,14 @@ jobs:
           node-version: "20"
       - name: Check signaling server syntax
         run: node --check signaling-server/server.js
+      - name: Check directory tests syntax
+        run: node --check signaling-server/server.test.js
       - name: Install signaling dependencies
         working-directory: signaling-server
         run: npm install --omit=dev --no-audit --no-fund
+      - name: Test directory registration and persistence
+        working-directory: signaling-server
+        run: npm test
       - name: Smoke-test health endpoint
         working-directory: signaling-server
         run: |
