@@ -1,35 +1,45 @@
 # Nexor Messenger
 
-Android-first P2P messenger prototype. Current app version: **0.2.0**.
+Android-first peer-to-peer messenger prototype. Current app version: **0.3.0**.
 
 ## Implemented in the feature branch
 
 - Native Android app using Kotlin and Jetpack Compose.
-- Local nickname profile and random Nexor ID.
-- Local profile encryption with Android Keystore.
-- HPKE message-encryption primitive (X25519 / HKDF-SHA256 / AES-256-GCM).
-- Separate ECDSA P-256 signing identity and signed encrypted-message envelope.
-- Android Keystore-wrapped keyset stores (not yet connected to app startup).
-- WebRTC reliable/ordered data-channel transport foundation.
-- `P2PMessageSession` connects the data channel to envelope encryption, signature verification, decryption, duplicate checks and local history.
-- Per-device message history encrypted at rest using AES-256-GCM with an Android Keystore key.
-- WSS signaling client and a minimal Node.js signaling prototype that forwards WebRTC negotiation data only.
-- Unit tests for cryptographic envelope creation, recipient-only decryption, signature checks and tampering.
-- GitHub Actions workflow runs unit tests and assembles a debug APK.
+- Local nickname profile and random Nexor ID; no phone number, email, or Google login.
+- Local profile, trusted contact records, and message history encrypted at rest with Android Keystore-backed AES-GCM keys.
+- HPKE message encryption using X25519 / HKDF-SHA256 / AES-256-GCM, with a separate ECDSA P-256 sender-signing identity.
+- Signed message envelopes binding sender, recipient, conversation, timestamp, message ID, and ciphertext.
+- Manual contact public-key import and full SHA-256 fingerprint comparison, with explicit confirmation required for key changes.
+- WebRTC reliable/ordered data-channel messaging and a WSS signaling client.
+- A deployed Railway signaling service that forwards WebRTC offer/answer/ICE negotiation only; it is not a message mailbox.
+- Signed delivery receipts, encrypted local history, duplicate protection, and retry of unacknowledged outgoing messages.
+- Text chat bubbles, delivery states, and a compact message composer.
+- Small file attachments up to 96 KiB, carried inside the normal signed/encrypted message and saved by the recipient through Android's document picker.
+- Optional Android message notifications while the P2P session is active.
+- Local heuristic checks for possible passwords, one-time codes, phone numbers, and suspicious URL structures.
+- GitHub Actions unit tests and debug APK build.
 
-## Not yet a usable internet messenger
+## Known limitations — not production-ready
 
-The P2P transport and message-session pipeline are code foundations, not a completed chat feature. The app UI does not yet create contacts or connect two users; no WSS signaling service is deployed; TURN fallback is not configured; crypto identities and verified contact keys are not wired into app startup; the message-session layer can verify, decrypt and save received messages when explicitly instantiated with trusted keys, but the main app UI does not instantiate it; acknowledgements, retry, duplicate/replay protection and two-device tests are still outstanding.
+- TURN fallback is not configured. Direct P2P connectivity may fail on restrictive NATs or mobile networks.
+- No successful two-independent-device integration test has been recorded yet. Test on the same Wi-Fi and across different networks before relying on it.
+- Push notifications while the app is closed or the process is stopped are not implemented. Current notifications require an active P2P session.
+- Attachments are limited to 96 KiB; large-file chunking, resumable transfer, previews, and media galleries are not implemented.
+- Contact pairing is manual JSON import and out-of-band fingerprint comparison. QR scanning, contact discovery, and automatic invite links are not implemented.
+- There is no offline message mailbox/store-and-forward service. An offline recipient receives a message only after both peers reconnect and the sender retries.
+- The current screen is a prototype chat flow, not yet a full multi-conversation inbox with search, avatars, and profile pages.
+- This is not the Signal Protocol / Double Ratchet. The custom signed HPKE envelope is a prototype design and has not had an independent security audit.
+- Local notifications do not mean the app maintains a background connection.
 
-Do not use this prototype for private conversations or describe it as complete end-to-end encrypted messaging.
+Do not use this prototype for sensitive private conversations or describe it as a production-ready, independently audited E2EE messenger.
 
 ## P2P and privacy model
 
-- The signaling service exchanges only WebRTC offer/answer/ICE negotiation messages. It is not a message mailbox and must not store chat history or private keys.
-- After a peer connection is established, the intended path is direct device-to-device transfer over a WebRTC data channel.
-- TURN may be needed when direct connectivity fails. A TURN relay forwards encrypted transport packets; it is not offline message storage.
-- A direct P2P connection may expose network address metadata to the other peer.
-- Each device is intended to keep its own local conversation copy. With no store-and-forward service, an offline recipient receives messages only after reconnecting and retrying.
+- Signaling exchanges only WebRTC offer/answer/ICE negotiation data. It must never receive chat plaintext, local message history, or private identity keys.
+- After negotiation, chat payloads travel over the WebRTC data channel; the application-level message envelope is encrypted and signed before transmission.
+- Direct P2P may expose network-address metadata to the other peer. The signaling service can observe connection metadata and timing.
+- TURN fallback is still pending. If added, it should relay encrypted packets only and must not become an offline message store.
+- Each device keeps its own encrypted local copy. There is no central conversation-history database.
 
 ## Build
 
