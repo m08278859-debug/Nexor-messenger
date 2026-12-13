@@ -5,14 +5,15 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 
 /**
  * Exchanges WebRTC negotiation data only. Chat payloads never pass through signaling.
- * Signals created before the WebSocket handshake completes are queued briefly and
- * flushed after the authenticated-by-TLS socket opens and the room join is sent.
+ * Room and peer identifiers are supplied in the WebSocket URL so the Cloudflare
+ * Durable Object can route the connection without a preliminary join message.
  */
 internal class P2PSignalingSocket(
     endpoint: String,
@@ -36,7 +37,12 @@ internal class P2PSignalingSocket(
             "Room token must be a random 128-bit or stronger hex token"
         }
         require(peerId.matches(Regex("[A-Za-z0-9_-]{6,64}"))) { "Invalid peer ID" }
-        val request = Request.Builder().url(endpoint).build()
+
+        val url = endpoint.toHttpUrl().newBuilder()
+            .addQueryParameter("room", roomToken)
+            .addQueryParameter("peerId", peerId)
+            .build()
+        val request = Request.Builder().url(url).build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 synchronized(this@P2PSignalingSocket) {
@@ -44,19 +50,14 @@ internal class P2PSignalingSocket(
                         webSocket.close(1000, "client closed")
                         return
                     }
-                    opened = webSocket.send(
-                        JSONObject().put("type", "join").put("room", roomToken)
-                            .put("peerId", peerId).toString()
-                    )
-                    if (opened) {
-                        while (true) {
-                            val queued = pending.poll() ?: break
-                            if (!webSocket.send(queued)) {
-                                pending.clear()
-                                opened = false
-                                onState("SIGNALING_SEND_FAILED")
-                                break
-                            }
+                    opened = true
+                    while (true) {
+                        val queued = pending.poll() ?: break
+                        if (!webSocket.send(queued)) {
+                            pending.clear()
+                            opened = false
+                            onState("SIGNALING_SEND_FAILED")
+                            break
                         }
                     }
                 }
