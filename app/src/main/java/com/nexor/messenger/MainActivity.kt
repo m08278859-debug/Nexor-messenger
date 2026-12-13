@@ -222,6 +222,29 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     LaunchedEffect(Unit) {
         trustedContacts = withContext(Dispatchers.IO) { trustedContactStore.listAll() }
     }
+    LaunchedEffect(initialInviteId) {
+        if (initialInviteId.isNotBlank()) {
+            selectedTab = 1
+            contactLookupMessage = "Открываю приглашение и ищу профиль…"
+            try {
+                val profile = withContext(Dispatchers.IO) { NexterDirectoryClient().lookup(initialInviteId) }
+                if (profile == null) {
+                    contactLookupMessage = "Приглашение получено, но профиль не найден. Попроси отправителя зарегистрировать Nexter ID."
+                } else {
+                    val candidate = ContactIdentityBundle.decode(profile.identityBundle)
+                    require(candidate.nexorId == profile.nexterId) { "ID профиля не совпадает с набором ключей." }
+                    contactIdInput = profile.nexterId
+                    contactCandidate = candidate
+                    contactBundleDraft = candidate.encode()
+                    contactFingerprintInput = ""
+                    contactTrustMessage = "Сверь полный отпечаток с отправителем через другой канал, прежде чем сохранять контакт."
+                    contactLookupMessage = "Приглашение от ${profile.nickname} найдено. Проверь отпечаток ключа ниже."
+                }
+            } catch (error: Exception) {
+                contactLookupMessage = error.message ?: "Не удалось открыть приглашение."
+            }
+        }
+    }
     fun sendTextNow(text: String) {
         val session = p2pSession ?: return
         chatDraft = ""
