@@ -853,9 +853,9 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                             localUserId = userId,
                                             remoteUserId = contact.nexorId,
                                             conversationId = activeConversationId,
-                                            localEncryptionIdentity = cryptoIdentity,
                                             localSigningIdentity = signingIdentity,
-                                            remoteEncryptionPublicKeyJson = contact.encryptionPublicKeyJson,
+                                            remoteOlmPublicBundleJson = contact.olmPublicBundleJson
+                                                ?: throw IllegalStateException("У контакта старый набор ключей. Попроси его создать и передать новый набор Olm."),
                                             trustedRemoteSigningPublicKeyJson = contact.signingPublicKeyJson,
                                             replayGuard = SharedPreferencesMessageReplayGuard(appContext),
                                             historyStore = EncryptedMessageHistoryStore(appContext),

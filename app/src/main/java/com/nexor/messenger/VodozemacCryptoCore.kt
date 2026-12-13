@@ -75,6 +75,11 @@ class VodozemacCryptoCore(context: android.content.Context) {
             .put("message", encodedMessage)
 
         val result = invoke("accept_first_message", request)
+        val plaintextArray = result.getJSONArray("plaintext")
+        val plaintextBytes = ByteArray(plaintextArray.length()) { index ->
+            plaintextArray.getInt(index).toByte()
+        }
+        result.put("plaintext_utf8", String(plaintextBytes, Charsets.UTF_8))
         account.put("encrypted_pickle", result.getString("encrypted_account_pickle"))
         check(contextPreferences.edit().putString(ACCOUNT_RECORD, account.toString()).commit()) {
             "Unable to persist updated encrypted Olm account"

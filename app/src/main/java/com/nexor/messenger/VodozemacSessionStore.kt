@@ -34,6 +34,28 @@ class VodozemacSessionStore(context: Context) {
         return preferences.edit().remove(storageKey(sessionId)).commit()
     }
 
+
+    @Synchronized
+    fun bindConversationSession(conversationId: String, sessionId: String) {
+        require(conversationId.isNotBlank() && sessionId.isNotBlank())
+        check(preferences.edit().putString(conversationKey(conversationId), sessionId).commit()) {
+            "Unable to bind Olm session to conversation"
+        }
+    }
+
+    @Synchronized
+    fun loadConversationSession(conversationId: String): String? {
+        require(conversationId.isNotBlank())
+        return preferences.getString(conversationKey(conversationId), null)
+    }
+
+    private fun conversationKey(conversationId: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(conversationId.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return "conversation_$digest"
+    }
+
     private fun storageKey(sessionId: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(sessionId.toByteArray(Charsets.UTF_8))

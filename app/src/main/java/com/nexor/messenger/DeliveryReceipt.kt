@@ -79,6 +79,7 @@ data class DeliveryReceipt(
 sealed class MessageWireFrame {
     data class Message(val encodedEnvelope: String) : MessageWireFrame()
     data class Receipt(val receipt: DeliveryReceipt) : MessageWireFrame()
+    data class Olm(val message: org.json.JSONObject) : MessageWireFrame()
 }
 
 object MessageWireFrameCodec {
@@ -99,6 +100,10 @@ object MessageWireFrameCodec {
             .put("signatureBase64", receipt.signatureBase64)
             .toString()
 
+    fun encodeOlm(message: org.json.JSONObject): String =
+        org.json.JSONObject().put("wireVersion", 1).put("type", "olm")
+            .put("message", message).toString()
+
     fun decode(encoded: String): MessageWireFrame {
         require(encoded.toByteArray(Charsets.UTF_8).size <= MAX_FRAME_BYTES) { "Wire frame is too large" }
         val json = org.json.JSONObject(encoded)
@@ -116,6 +121,7 @@ object MessageWireFrameCodec {
                     signatureBase64 = json.getString("signatureBase64")
                 )
             )
+            "olm" -> MessageWireFrame.Olm(json.getJSONObject("message"))
             else -> throw IllegalArgumentException("Unknown wire frame type")
         }
     }
