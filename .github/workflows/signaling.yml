@@ -1,0 +1,24 @@
+name: Signaling service checks
+
+on:
+  push:
+    branches: [main, feature/e2ee-message-core]
+    paths:
+      - "signaling-server/**"
+      - ".github/workflows/signaling.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "signaling-server/**"
+      - ".github/workflows/signaling.yml"
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check signaling server syntax
+        run: node --check signaling-server/server.js
