@@ -1,6 +1,8 @@
 package com.nexor.messenger
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -23,6 +25,8 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.UUID
+import java.security.MessageDigest
+import java.security.SecureRandom
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -156,6 +160,16 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var pendingKeyChange by remember { mutableStateOf<ContactIdentityBundle?>(null) }
     var localIdentityBundleJson by remember { mutableStateOf("") }
     var localIdentityStatus by remember { mutableStateOf("") }
+    var signalingUrl by remember { mutableStateOf("") }
+    var roomToken by remember { mutableStateOf("") }
+    var initiator by remember { mutableStateOf(true) }
+    var p2pStatus by remember { mutableStateOf("Не подключено") }
+    var p2pError by remember { mutableStateOf("") }
+    var chatDraft by remember { mutableStateOf("") }
+    var chatLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var activeConversationId by remember { mutableStateOf("") }
+    var p2pSession by remember { mutableStateOf<P2PMessageSession?>(null) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val appContext = LocalContext.current.applicationContext
     val coroutineScope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
@@ -370,6 +384,195 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         Spacer(Modifier.height(16.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
+                Text("P2P-переписка", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("Соединение напрямую между устройствами. Нужен проверенный контакт, одинаковый одноразовый токен комнаты и сервер сигналинга с WSS. Сервер передаёт только параметры WebRTC, не сообщения.")
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = signalingUrl,
+                    onValueChange = { signalingUrl = it.trim() },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Адрес сигналинга (wss://)") },
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = roomToken,
+                    onValueChange = { roomToken = it.filter { ch -> ch.isLetterOrDigit() }.take(64) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Одноразовый токен комнаты (32–64 hex)") },
+                    singleLine = true
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Я создаю соединение", modifier = Modifier.weight(1f))
+                    Switch(checked = initiator, onCheckedChange = { initiator = it })
+                }
+                OutlinedButton(
+                    onClick = {
+                        val bytes = ByteArray(32)
+                        SecureRandom().nextBytes(bytes)
+                        roomToken = bytes.joinToString("") { "%02x".format(it) }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Создать новый токен-приглашение") }
+                Text("Создатель включает переключатель, второй участник выключает. Передавайте токен только нужному контакту.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        val candidate = contactCandidate
+                        if (candidate == null) {
+                            p2pError = "Сначала импортируй и проверь набор контакта."
+                        } else if (!signalingUrl.startsWith("wss://") ||
+                            !roomToken.matches(Regex("[A-Fa-f0-9]{32,64}"))) {
+                            p2pError = "Нужен корректный WSS-адрес и токен из 32–64 шестнадцатеричных символов."
+                        } else {
+                            coroutineScope.launch {
+                                p2pError = ""
+                                p2pStatus = "Проверяю контакт и запускаю WebRTC…"
+                                try {
+                                    val result = withContext(Dispatchers.IO) {
+                                        val trusted = trustedContactStore.find(candidate.nexorId)
+                                        require(trusted != null && trusted.sameIdentityAs(candidate)) {
+                                            "Этот контакт ещё не сохранён как проверенный. Сверь отпечаток."
+                                        }
+                                        val conversationId = stableConversationId(userId, candidate.nexorId)
+                                        val encryptionIdentity = MessageCryptoIdentityStore(appContext).loadOrCreate()
+                                        val signingIdentity = MessageSigningIdentityStore(appContext).loadOrCreate()
+                                        val history = EncryptedMessageHistoryStore(appContext)
+                                        val session = P2PMessageSession(
+                                            context = appContext,
+                                            signalingUrl = signalingUrl,
+                                            roomToken = roomToken,
+                                            localPeerId = UUID.randomUUID().toString().replace("-", "").take(16),
+                                            initiator = initiator,
+                                            localUserId = userId,
+                                            remoteUserId = candidate.nexorId,
+                                            conversationId = conversationId,
+                                            localEncryptionIdentity = encryptionIdentity,
+                                            localSigningIdentity = signingIdentity,
+                                            remoteEncryptionPublicKeyJson = trusted.encryptionPublicKeyJson,
+                                            trustedRemoteSigningPublicKeyJson = trusted.signingPublicKeyJson,
+                                            replayGuard = SharedPreferencesMessageReplayGuard(appContext),
+                                            historyStore = history,
+                                            listener = object : P2PMessageSession.Listener {
+                                                override fun onConnectionState(state: String) {
+                                                    mainHandler.post {
+                                                        p2pStatus = state
+                                                        if (state == "DATA_CHANNEL_OPEN") {
+                                                            p2pSession?.let { active ->
+                                                                coroutineScope.launch {
+                                                                    withContext(Dispatchers.IO) { active.retryPending() }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                override fun onMessageReceived(message: ReceivedMessage) {
+                                                    mainHandler.post {
+                                                        chatLines = chatLines + "${message.senderId}: ${message.plaintext}"
+                                                    }
+                                                }
+                                                override fun onMessageRejected(reason: String) {
+                                                    mainHandler.post { p2pError = "Сообщение отклонено: $reason" }
+                                                }
+                                                override fun onDeliveryConfirmed(messageId: String) {
+                                                    mainHandler.post { chatLines = chatLines + "✓ Доставлено: $messageId" }
+                                                }
+                                            }
+                                        )
+                                        Triple(session, conversationId, history.readConversation(conversationId))
+                                    }
+                                    p2pSession?.close()
+                                    p2pSession = result.first
+                                    activeConversationId = result.second
+                                    chatLines = result.third.map { record ->
+                                        val prefix = if (record.direction == MessageDirection.OUTGOING) "Я" else record.senderId
+                                        val suffix = when (record.deliveryState) {
+                                            MessageDeliveryState.DELIVERED -> " · доставлено"
+                                            MessageDeliveryState.PENDING -> " · ожидает отправки"
+                                            MessageDeliveryState.SENT_TO_TRANSPORT -> " · ожидает подтверждения"
+                                            MessageDeliveryState.RECEIVED -> ""
+                                        }
+                                        "$prefix: ${record.plaintext}$suffix"
+                                    }
+                                    p2pStatus = "Сессия создана; ожидаю соединения"
+                                    if (p2pStatus == "DATA_CHANNEL_OPEN") {
+                                        withContext(Dispatchers.IO) { result.first.retryPending() }
+                                    }
+                                } catch (error: Exception) {
+                                    p2pStatus = "Не подключено"
+                                    p2pError = error.message ?: "Не удалось создать P2P-сессию."
+                                }
+                            }
+                        }
+                    },
+                    enabled = p2pSession == null,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Подключиться к контакту") }
+                if (p2pSession != null) {
+                    OutlinedButton(
+                        onClick = {
+                            p2pSession?.close()
+                            p2pSession = null
+                            p2pStatus = "Отключено"
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Отключиться") }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Состояние: $p2pStatus", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                if (p2pError.isNotBlank()) Text(p2pError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                if (p2pSession != null) {
+                    Spacer(Modifier.height(10.dp))
+                    chatLines.takeLast(30).forEach { line ->
+                        Text(line, fontSize = 12.sp, modifier = Modifier.padding(vertical = 2.dp))
+                    }
+                    OutlinedTextField(
+                        value = chatDraft,
+                        onValueChange = { chatDraft = it.take(8_000) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Сообщение") },
+                        minLines = 2
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            val text = chatDraft.trim()
+                            val session = p2pSession
+                            if (session != null && text.isNotEmpty()) {
+                                chatDraft = ""
+                                coroutineScope.launch {
+                                    try {
+                                        val accepted = withContext(Dispatchers.IO) { session.send(text) }
+                                        chatLines = chatLines + if (accepted) "Я: $text · ожидает подтверждения" else "Я: $text · сохранено, ожидает соединения"
+                                    } catch (error: Exception) {
+                                        p2pError = error.message ?: "Не удалось сохранить сообщение."
+                                    }
+                                }
+                            }
+                        },
+                        enabled = chatDraft.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Отправить") }
+                    OutlinedButton(
+                        onClick = {
+                            val session = p2pSession
+                            if (session != null) coroutineScope.launch {
+                                val count = withContext(Dispatchers.IO) { session.retryPending() }
+                                p2pStatus = "Повторная отправка: принято каналом $count"
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Повторить недоставленные") }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Важно: прямой P2P может раскрыть сетевой адрес собеседнику. Если собеседник офлайн, сообщение останется только на устройстве отправителя до повторной отправки. Не отправляй секреты через тестовую сборку.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
                 Text("Локальная проверка текста", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Text("Поиск возможных паролей, кодов и номеров выполняется только на этом устройстве. Сообщения не отправляются.")
@@ -435,6 +638,14 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             fontSize = 12.sp
         )
     }
+}
+
+
+private fun stableConversationId(firstUserId: String, secondUserId: String): String {
+    val canonical = listOf(firstUserId, secondUserId).sorted().joinToString(":")
+    return MessageDigest.getInstance("SHA-256")
+        .digest(canonical.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
 }
 
 @Composable
