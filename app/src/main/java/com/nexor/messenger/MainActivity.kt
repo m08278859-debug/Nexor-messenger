@@ -758,7 +758,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     Text("Выбранный чат: " + trustedContacts.firstOrNull { stableConversationId(userId, it.nexorId) == activeConversationId }?.nexorId.orEmpty(), fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("Сигналинг Nexor уже настроен. Адрес можно оставить стандартным или заменить своим WSS-сервером. Сервер помогает устройствам установить P2P-соединение и не пересылает текст переписки.")
+                Text("Для автоматического соединения через интернет сейчас нужен WSS-сигналинг: он передаёт только данные установки WebRTC-соединения, а не текст чата. Полностью распределённое обнаружение без сервера пока не реализовано.")
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = signalingUrl,
