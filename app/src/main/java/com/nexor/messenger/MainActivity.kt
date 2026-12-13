@@ -278,7 +278,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             Column(Modifier.padding(18.dp)) {
                 Text("Пока здесь тихо", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
-                Text("Отправка появится после подключения P2P-соединения и чата. Сигналинг помогает устройствам договориться о соединении, но не хранит переписку.")
+                Text("Подключи проверенный контакт в блоке P2P ниже. Сигналинг помогает устройствам договориться о соединении, но не хранит переписку.")
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -431,6 +431,8 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                 p2pError = ""
                                 p2pStatus = "Проверяю контакт и запускаю WebRTC…"
                                 try {
+                                    p2pSession?.close()
+                                    p2pSession = null
                                     val result = withContext(Dispatchers.IO) {
                                         val trusted = trustedContactStore.find(candidate.nexorId)
                                         require(trusted != null && trusted.sameIdentityAs(candidate)) {
@@ -483,7 +485,6 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                         )
                                         Triple(session, conversationId, history.readConversation(conversationId))
                                     }
-                                    p2pSession?.close()
                                     p2pSession = result.first
                                     activeConversationId = result.second
                                     chatLines = result.third.map { record ->
@@ -496,7 +497,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                         }
                                         "$prefix: ${record.plaintext}$suffix"
                                     }
-                                    p2pStatus = "Сессия создана; ожидаю соединения"
+                                    if (p2pStatus != "DATA_CHANNEL_OPEN") p2pStatus = "Сессия создана; ожидаю соединения"
                                     if (p2pStatus == "DATA_CHANNEL_OPEN") {
                                         withContext(Dispatchers.IO) { result.first.retryPending() }
                                     }
@@ -623,9 +624,9 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 Spacer(Modifier.height(8.dp))
                 StatusLine("Локальный профиль", "Зашифрован")
                 StatusLine("Ключ профиля", "Android Keystore")
-                StatusLine("WebRTC P2P-основа", "Добавлена, не подключена к чату")
-                StatusLine("Подтверждения и повторы", "Реализованы в P2P-ядре, не подключены к чату")
-                StatusLine("Сквозное шифрование", "Криптоядро есть, интеграция не завершена")
+                StatusLine("WebRTC P2P-чат", "Подключён; тест двух устройств нужен")
+                StatusLine("Подтверждения и повторы", "Подключены; тест двух устройств нужен")
+                StatusLine("Сквозное шифрование", "Интеграция добавлена; проверка на устройствах не завершена")
                 StatusLine("Проверка ключа контакта", "Сверка отпечатка и локальное хранилище добавлены")
             }
         }
