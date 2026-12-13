@@ -39,7 +39,7 @@ internal class LanPeerDiscovery(
             serviceName = "Nexter-$nexterId"
             serviceType = SERVICE_TYPE
             setPort(port)
-            setAttribute(ATTR_ID, nexterId.toByteArray(Charsets.UTF_8))
+            setAttribute(ATTR_ID, nexterId)
         }
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(serviceInfo: NsdServiceInfo) = Unit
