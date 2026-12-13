@@ -19,15 +19,17 @@ Status: **cryptographic message envelope foundation; not production-ready and no
 - Outgoing messages remain in encrypted local history as PENDING/SENT_TO_TRANSPORT until a verified receipt arrives; retryPending() retransmits them after reconnection.
 - Duplicate messages are re-acknowledged after signature/routing verification, allowing recovery when an earlier receipt was lost.
 - Local message history encrypted at rest with AES-256-GCM using an Android Keystore key.
-- Public contact identity bundle containing Nexor ID plus encryption/signing public keys; SHA-256 safety fingerprint over all three fields, plus bounded JSON import/export and constant-time identity-byte comparison. This is a core primitive only; the app does not yet show or persist trusted contacts.
+- Public contact identity bundle containing Nexor ID plus encryption/signing public keys; SHA-256 safety fingerprint over all three fields, plus bounded JSON import/export and constant-time identity-byte comparison.
+- User-facing manual contact verification: paste/import the public bundle, display its full SHA-256 fingerprint, require the user to enter the independently compared fingerprint, and show a separate explicit confirmation when a previously trusted contact's keys change.
+- Trusted contact records are encrypted/authenticated with AES-256-GCM using a key held by Android Keystore; records are scoped to the app-private storage.
 - Unit tests for recipient-only decryption, wrong recipient, wrong context, ciphertext tampering, signature verification, wrong sender key, routing-metadata tampering, and contact-bundle fingerprint stability/tampering.
 
 ## Security limitations still open
 
-- Contact bundle/fingerprint primitives now exist, but keys are not yet bound to verified Nexor IDs in the app. A key received from an untrusted source is not proof of identity. QR scanning, user-visible safety-number comparison, trusted-contact persistence, and key-change warnings are still required before trusting a contact.
+- Contact verification is manual text/JSON import and fingerprint comparison; QR camera scanning and contact discovery/invites are not implemented. A fingerprint must be compared through a separate trusted channel. The app does not automatically verify a person's real-world identity.
 - Replay/duplicate detection is implemented in a bounded local ID store. Message timestamp freshness policy is still not implemented.
 - A WebRTC reliable/ordered data-channel transport foundation and WebSocket signaling client have been added in this branch, with a small Node signaling prototype under `signaling-server/`. However, no secure signaling endpoint is deployed/configured, no TURN server is configured, and no successful two-device connection test has been completed.
-- The main app UI does not instantiate the P2P message session; there is still no contact creation/key-verification UI or chat screen. Delivery receipts and retry are implemented in the session layer but not yet exercised by a two-device integration test. The session layer accepts verified keys from its caller, but key exchange and safety-number verification are not implemented.
+- The main app UI does not instantiate the P2P message session; a manual contact verification UI exists, but there is still no full contact/chat screen. Delivery receipts and retry are implemented in the session layer but not yet exercised by a two-device integration test. The session layer accepts verified keys from its caller, but key exchange and safety-number verification are not implemented.
 - The Android keyset stores have not yet been wired into app startup or moved to a dedicated background dispatcher. Do not call these blocking load operations on the main/UI thread.
 
 ## Safety and product claims
