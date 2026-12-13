@@ -589,13 +589,13 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                         } else {
                             val inviteLink = "nexter://invite?from=$userId&to=$targetId"
                             val inviteText = buildString {
-                                append("Приглашение в Nexor Messenger\\n")
-                                append("Для Nexter ID: $targetId\\n")
-                                append("Отправитель: $userId\\n")
-                                append("Открой ссылку на устройстве с Nexor Messenger: $inviteLink\\n\\n")
-                                append("Публичный набор ключей отправителя:\\n")
+                                append("Приглашение в Nexor Messenger\n")
+                                append("Для Nexter ID: $targetId\n")
+                                append("Отправитель: $userId\n")
+                                append("Открой ссылку на устройстве с Nexor Messenger: $inviteLink\n\n")
+                                append("Публичный набор ключей отправителя:\n")
                                 append(localIdentityBundleJson)
-                                append("\\nСверь SHA-256 отпечаток с отправителем через доверенный канал.")
+                                append("\nСверь SHA-256 отпечаток с отправителем через доверенный канал.")
                             }
                             dhtSearchStatus = "Приглашение подготовлено для Nexter ID: $targetId"
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
