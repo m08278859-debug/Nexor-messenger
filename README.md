@@ -11,13 +11,15 @@ Android-first P2P messenger prototype. Current app version: **0.2.0**.
 - Separate ECDSA P-256 signing identity and signed encrypted-message envelope.
 - Android Keystore-wrapped keyset stores (not yet connected to app startup).
 - WebRTC reliable/ordered data-channel transport foundation.
+- `P2PMessageSession` connects the data channel to envelope encryption, signature verification, decryption, duplicate checks and local history.
+- Per-device message history encrypted at rest using AES-256-GCM with an Android Keystore key.
 - WSS signaling client and a minimal Node.js signaling prototype that forwards WebRTC negotiation data only.
 - Unit tests for cryptographic envelope creation, recipient-only decryption, signature checks and tampering.
 - GitHub Actions workflow runs unit tests and assembles a debug APK.
 
 ## Not yet a usable internet messenger
 
-The P2P transport is a code foundation, not a completed chat feature. The app UI does not yet create contacts or connect two users; no WSS signaling service is deployed; TURN fallback is not configured; crypto identities and verified contact keys are not wired into app startup; incoming messages are not yet verified, decrypted and saved in a local conversation history; acknowledgements, retry, duplicate/replay protection and two-device tests are still outstanding.
+The P2P transport and message-session pipeline are code foundations, not a completed chat feature. The app UI does not yet create contacts or connect two users; no WSS signaling service is deployed; TURN fallback is not configured; crypto identities and verified contact keys are not wired into app startup; the message-session layer can verify, decrypt and save received messages when explicitly instantiated with trusted keys, but the main app UI does not instantiate it; acknowledgements, retry, duplicate/replay protection and two-device tests are still outstanding.
 
 Do not use this prototype for private conversations or describe it as complete end-to-end encrypted messaging.
 
