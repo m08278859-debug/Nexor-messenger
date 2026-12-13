@@ -35,7 +35,7 @@ With strict P2P and no message relay/mailbox, a message cannot reach a recipient
 ## Identity and access
 
 - Keep nickname + Nexor ID registration; do not require phone number, email, Google, or social login.
-- Pair/verify a contact using a QR code or safety number that users compare through a trusted channel.
+- Pair/verify a contact by importing its public identity bundle and comparing the full safety fingerprint through a separate trusted channel. The current UI supports manual JSON import and fingerprint entry; QR scanning is not implemented.
 - An invite link/code creates a join request only. It never grants membership automatically.
 - Owner approval, blocking, and bans are access-control features and must not grant an administrator access to E2EE message contents.
 - Never put admin passwords, private keys, TURN credentials, or service secrets in source control or the APK.
