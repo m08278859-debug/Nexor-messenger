@@ -186,6 +186,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var safetyDraft by remember { mutableStateOf("") }
     var safetyReport by remember { mutableStateOf<List<String>?>(null) }
     var transparencyExpanded by remember { mutableStateOf(false) }
+    var licensesExpanded by remember { mutableStateOf(false) }
     var contactBundleDraft by remember { mutableStateOf("") }
     var contactFingerprintInput by remember { mutableStateOf("") }
     var contactCandidate by remember { mutableStateOf<ContactIdentityBundle?>(null) }
@@ -1070,6 +1071,29 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 StatusLine("Вложения", "До 96 КБ")
                 StatusLine("Уведомления", "Только при активной сессии")
                 StatusLine("TURN fallback", "Не настроен")
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Сторонние библиотеки и лицензии", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { licensesExpanded = !licensesExpanded }) {
+                        Text(if (licensesExpanded) "Скрыть" else "Подробнее")
+                    }
+                }
+                Text("Nexor Messenger сохраняет собственный бренд и исходный код. Для сторонних компонентов действуют их собственные лицензии.")
+                if (licensesExpanded) {
+                    Divider()
+                    Text("vodozemac 0.12.0", fontWeight = FontWeight.SemiBold)
+                    Text("Назначение: экспериментальное криптографическое ядро Olm / Double Ratchet.")
+                    Text("Авторство: vodozemac contributors / Matrix.org.")
+                    Text("Лицензия: Apache License 2.0.")
+                    Text("Исходный проект: https://github.com/matrix-org/vodozemac")
+                    Text("Текст лицензии включён в пакет проекта: LICENSES/Apache-2.0.txt.")
+                    Text("Статус интеграции: ядро пока не подключено к Android/Kotlin и обмену сообщениями. Поэтому эта версия приложения ещё не использует vodozemac для защиты переписки.")
+                    Text("Остальные зависимости и их лицензии должны быть перечислены здесь перед публикацией релизной сборки.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                }
             }
         }
         Spacer(Modifier.height(24.dp))
