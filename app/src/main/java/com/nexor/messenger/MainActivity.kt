@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,6 +16,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.UUID
@@ -149,6 +154,10 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var contactCandidate by remember { mutableStateOf<ContactIdentityBundle?>(null) }
     var contactTrustMessage by remember { mutableStateOf("") }
     var pendingKeyChange by remember { mutableStateOf<ContactIdentityBundle?>(null) }
+    var localIdentityBundleJson by remember { mutableStateOf("") }
+    var localIdentityStatus by remember { mutableStateOf("") }
+    val appContext = LocalContext.current.applicationContext
+    val coroutineScope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -199,6 +208,53 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 Text(userId, color = MaterialTheme.colorScheme.primary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 Text("Это локальный идентификатор профиля. Он ещё не зарегистрирован на сервере.")
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("Мой ключевой набор", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("Создай постоянные ключи этого устройства и передай публичный набор собеседнику. Приватные ключи остаются в Android Keystore и не входят в этот текст.")
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        coroutineScope.launch {
+                            localIdentityStatus = "Создаю или загружаю ключи…"
+                            try {
+                                val bundle = withContext(Dispatchers.IO) {
+                                    val encryption = MessageCryptoIdentityStore(appContext).loadOrCreate()
+                                    val signing = MessageSigningIdentityStore(appContext).loadOrCreate()
+                                    ContactIdentityBundle(
+                                        nexorId = userId,
+                                        encryptionPublicKeyJson = encryption.exportPublicKey(),
+                                        signingPublicKeyJson = signing.exportPublicKey()
+                                    )
+                                }
+                                localIdentityBundleJson = bundle.encode()
+                                localIdentityStatus = "Публичный набор готов. Передавай его собеседнику, а отпечаток сверяйте отдельно."
+                            } catch (error: Exception) {
+                                localIdentityStatus = error.message ?: "Не удалось создать ключи на этом устройстве."
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Создать мой публичный набор") }
+                if (localIdentityStatus.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(localIdentityStatus, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                }
+                if (localIdentityBundleJson.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    val localBundle = runCatching { ContactIdentityBundle.decode(localIdentityBundleJson) }.getOrNull()
+                    if (localBundle != null) {
+                        Text("Мой отпечаток: ${localBundle.fingerprint()}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    }
+                    SelectionContainer {
+                        Text(localIdentityBundleJson, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
+                    }
+                    Text("Нажми и удерживай текст, чтобы скопировать публичный набор.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
             }
         }
         Spacer(Modifier.height(16.dp))
