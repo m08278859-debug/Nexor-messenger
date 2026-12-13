@@ -37,16 +37,10 @@ class WebRtcP2PTransport(
     private var peerConnection: PeerConnection? = null
     private var dataChannel: DataChannel? = null
     @Volatile private var closed = false
-    private val signaling = P2PSignalingSocket(
-        signalingUrl, roomToken, localPeerId,
-        onSignal = ::handleSignal,
-        onState = listener::onStateChanged
-    )
+    private lateinit var signaling: P2PSignalingSocket
 
     init {
-        val options = PeerConnectionFactory.InitializationOptions.builder(appContext).createInitializationOptions()
-        PeerConnectionFactory.initialize(options)
-        val factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
+        val factory = sharedFactory(appContext)
         val iceServers = stunUrls.map { url -> PeerConnection.IceServer.builder(url).createIceServer() }
         val configuration = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
@@ -73,6 +67,12 @@ class WebRtcP2PTransport(
             override fun onRenegotiationNeeded() = Unit
             override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<org.webrtc.MediaStream>) = Unit
         }) ?: throw IllegalStateException("Could not create WebRTC peer connection")
+
+        signaling = P2PSignalingSocket(
+            signalingUrl, roomToken, localPeerId,
+            onSignal = ::handleSignal,
+            onState = listener::onStateChanged
+        )
 
         if (initiator) {
             val channel = peerConnection!!.createDataChannel("nexor-chat-v1", DataChannel.Init().apply { ordered = true })
@@ -188,5 +188,20 @@ class WebRtcP2PTransport(
         }, description)
     }
 
-    companion object { private const val MAX_MESSAGE_BYTES = 256 * 1024 }
+    companion object {
+        private const val MAX_MESSAGE_BYTES = 256 * 1024
+        @Volatile private var factoryInstance: PeerConnectionFactory? = null
+
+        private fun sharedFactory(context: Context): PeerConnectionFactory =
+            factoryInstance ?: synchronized(this) {
+                factoryInstance ?: run {
+                    val options = PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
+                        .createInitializationOptions()
+                    PeerConnectionFactory.initialize(options)
+                    PeerConnectionFactory.builder().createPeerConnectionFactory().also {
+                        factoryInstance = it
+                    }
+                }
+            }
+    }
 }
