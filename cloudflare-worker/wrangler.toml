@@ -1,0 +1,19 @@
+name = "nexter-messenger"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[observability]
+enabled = true
+
+[[durable_objects.bindings]]
+name = "SIGNALING_ROOMS"
+class_name = "SignalingRoom"
+
+[[durable_objects.bindings]]
+name = "DIRECTORY_STORE"
+class_name = "DirectoryStore"
+
+[[migrations]]
+tag = "v1"
+new_classes = ["SignalingRoom", "DirectoryStore"]
