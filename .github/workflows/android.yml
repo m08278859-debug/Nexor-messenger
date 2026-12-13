@@ -2,7 +2,7 @@ name: Android build
 
 on:
   push:
-    branches: [ "main", "feature/e2ee-message-core", "feature/nexter-ui-refresh", "feature/nexter-mesh-discovery" ]
+    branches: [ "main", "feature/e2ee-message-core", "feature/nexter-ui-refresh", "feature/nexter-mesh-discovery", "feature/vodozemac-e2ee-core" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -13,6 +13,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Test vodozemac cryptography core
+        run: cargo test --manifest-path crypto-core/Cargo.toml
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
