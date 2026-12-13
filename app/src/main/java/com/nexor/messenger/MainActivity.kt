@@ -1,13 +1,41 @@
 package com.nexor.messenger
 
 import android.os.Bundle
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.OpenableColumns
+import java.io.ByteArrayOutputStream
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,19 +43,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.UUID
+import java.security.MessageDigest
+import java.security.SecureRandom
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        createNexorNotificationChannel(applicationContext)
         val store = LocalProfileStore(applicationContext)
         migrateLegacyProfile(store)
         val result = store.read()
         val profile = (result as? ProfileReadResult.Loaded)?.profile
         val unreadable = result is ProfileReadResult.Unreadable
 
+        val incomingInviteId = intent?.data?.takeIf { it.scheme == "nexter" && it.host == "invite" }?.getQueryParameter("from").orEmpty()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = androidx.compose.ui.graphics.Color(0xFF75E0C1),
@@ -38,9 +74,11 @@ class MainActivity : ComponentActivity() {
                     NexorApp(
                         initialProfile = profile,
                         profileUnreadable = unreadable,
+                        initialInviteId = incomingInviteId,
                         onSaveProfile = store::save,
                         onResetProfile = store::clear,
-                        adminStore = AdminCredentialStore(applicationContext)
+                        adminStore = AdminCredentialStore(),
+                        trustedContactStore = TrustedContactStore(applicationContext)
                     )
                 }
             }
@@ -67,9 +105,11 @@ class MainActivity : ComponentActivity() {
 private fun NexorApp(
     initialProfile: UserProfile?,
     profileUnreadable: Boolean,
+    initialInviteId: String,
     onSaveProfile: (UserProfile) -> Unit,
     onResetProfile: () -> Unit,
-    adminStore: AdminCredentialStore
+    adminStore: AdminCredentialStore,
+    trustedContactStore: TrustedContactStore
 ) {
     var nickname by remember { mutableStateOf(initialProfile?.nickname.orEmpty()) }
     var userId by remember { mutableStateOf(initialProfile?.userId.orEmpty()) }
@@ -124,7 +164,7 @@ private fun NexorApp(
             )
         }
     } else {
-        HomeScreen(nickname, userId, adminStore) {
+        HomeScreen(nickname, userId, adminStore, trustedContactStore, initialInviteId) {
             onResetProfile()
             nickname = ""
             userId = ""
@@ -134,7 +174,11 @@ private fun NexorApp(
 }
 
 @Composable
-private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCredentialStore, onReset: () -> Unit) {
+private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCredentialStore, trustedContactStore: TrustedContactStore, initialInviteId: String, onReset: () -> Unit) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var contactIdInput by remember { mutableStateOf(initialInviteId) }
+    var contactLookupMessage by remember { mutableStateOf(if (initialInviteId.isNotBlank()) "Приглашение получено от Nexter ID: $initialInviteId" else "") }
+    var avatarUri by remember { mutableStateOf("") }
     var adminDialog by remember { mutableStateOf(false) }
     var adminPassword by remember { mutableStateOf("") }
     var adminError by remember { mutableStateOf("") }
@@ -142,44 +186,236 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var safetyDraft by remember { mutableStateOf("") }
     var safetyReport by remember { mutableStateOf<List<String>?>(null) }
     var transparencyExpanded by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text("NEXOR", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                Text("Привет, $nickname", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+    var contactBundleDraft by remember { mutableStateOf("") }
+    var contactFingerprintInput by remember { mutableStateOf("") }
+    var contactCandidate by remember { mutableStateOf<ContactIdentityBundle?>(null) }
+    var contactTrustMessage by remember { mutableStateOf("") }
+    var pendingKeyChange by remember { mutableStateOf<ContactIdentityBundle?>(null) }
+    var trustedContacts by remember { mutableStateOf<List<ContactIdentityBundle>>(emptyList()) }
+    var localIdentityBundleJson by remember { mutableStateOf("") }
+    var localIdentityStatus by remember { mutableStateOf("") }
+    var directoryStatus by remember { mutableStateOf("") }
+    var signalingUrl by remember { mutableStateOf(DEFAULT_SIGNALING_URL) }
+    var roomToken by remember { mutableStateOf("") }
+    var initiator by remember { mutableStateOf(true) }
+    var p2pStatus by remember { mutableStateOf("Не подключено") }
+    var p2pError by remember { mutableStateOf("") }
+    var chatDraft by remember { mutableStateOf("") }
+    var sendWarningText by remember { mutableStateOf<String?>(null) }
+    var sendWarningReasons by remember { mutableStateOf<List<String>>(emptyList()) }
+    var chatLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var activeConversationId by remember { mutableStateOf("") }
+    var p2pSession by remember { mutableStateOf<P2PMessageSession?>(null) }
+    var notificationStatus by remember { mutableStateOf("") }
+    var attachmentToSave by remember { mutableStateOf<ChatAttachment?>(null) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val appContext = LocalContext.current.applicationContext
+    val avatarPrefs = remember(appContext) { appContext.getSharedPreferences("nexter_profile_ui", Context.MODE_PRIVATE) }
+    val profilePrefs = remember(appContext) { appContext.getSharedPreferences("nexter_profile_details", Context.MODE_PRIVATE) }
+    var profileDescription by remember { mutableStateOf(profilePrefs.getString("description", "").orEmpty()) }
+    if (avatarUri.isEmpty()) avatarUri = avatarPrefs.getString("avatar_uri", "").orEmpty()
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { appContext.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            avatarUri = uri.toString()
+            avatarPrefs.edit().putString("avatar_uri", avatarUri).apply()
+        }
+    }
+    val coroutineScope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        trustedContacts = withContext(Dispatchers.IO) { trustedContactStore.listAll() }
+    }
+    LaunchedEffect(initialInviteId) {
+        if (initialInviteId.isNotBlank()) {
+            selectedTab = 1
+            contactLookupMessage = "Открываю приглашение и ищу профиль…"
+            try {
+                val profile = withContext(Dispatchers.IO) { NexterDirectoryClient().lookup(initialInviteId) }
+                if (profile == null) {
+                    contactLookupMessage = "Приглашение получено, но профиль не найден. Попроси отправителя зарегистрировать Nexter ID."
+                } else {
+                    val candidate = ContactIdentityBundle.decode(profile.identityBundle)
+                    require(candidate.nexorId == profile.nexterId) { "ID профиля не совпадает с набором ключей." }
+                    contactIdInput = profile.nexterId
+                    contactCandidate = candidate
+                    contactBundleDraft = candidate.encode()
+                    contactFingerprintInput = ""
+                    contactTrustMessage = "Сверь полный отпечаток с отправителем через другой канал, прежде чем сохранять контакт."
+                    contactLookupMessage = "Приглашение от ${profile.nickname} найдено. Проверь отпечаток ключа ниже."
+                }
+            } catch (error: Exception) {
+                contactLookupMessage = error.message ?: "Не удалось открыть приглашение."
             }
-            Text("0.2.0", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), fontSize = 12.sp)
+        }
+    }
+    fun sendTextNow(text: String) {
+        val session = p2pSession ?: return
+        chatDraft = ""
+        coroutineScope.launch {
+            try {
+                withContext(Dispatchers.IO) { session.send(text) }
+                val records = withContext(Dispatchers.IO) {
+                    EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId)
+                }
+                chatLines = formatChatHistory(records)
+            } catch (error: Exception) {
+                p2pError = error.message ?: "Не удалось сохранить сообщение."
+            }
+        }
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationStatus = if (granted) "Уведомления разрешены." else "Разрешение на уведомления не выдано."
+    }
+    val attachmentPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                try {
+                    val session = p2pSession ?: error("Сначала подключись к контакту.")
+                    val name = withContext(Dispatchers.IO) {
+                        appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { cursor ->
+                                if (cursor.moveToFirst()) cursor.getString(0) else null
+                            } ?: uri.lastPathSegment ?: "attachment.bin"
+                    }
+                    val mime = appContext.contentResolver.getType(uri) ?: "application/octet-stream"
+                    val bytes = withContext(Dispatchers.IO) {
+                        val input = appContext.contentResolver.openInputStream(uri)
+                            ?: error("Не удалось открыть выбранный файл.")
+                        input.use { stream ->
+                            val output = ByteArrayOutputStream()
+                            val buffer = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val count = stream.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                require(total <= ChatAttachmentCodec.MAX_ATTACHMENT_BYTES) {
+                                    "Файл больше 96 КБ. Пока доступны небольшие вложения."
+                                }
+                                output.write(buffer, 0, count)
+                            }
+                            output.toByteArray()
+                        }
+                    }
+                    val payload = ChatAttachmentCodec.encode(name, mime, bytes)
+                    withContext(Dispatchers.IO) { session.send(payload) }
+                    val records = withContext(Dispatchers.IO) {
+                        EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId)
+                    }
+                    chatLines = formatChatHistory(records)
+                } catch (error: Exception) {
+                    p2pError = error.message ?: "Не удалось отправить вложение."
+                }
+            }
+        }
+    }
+    val attachmentSaveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val attachment = attachmentToSave
+        attachmentToSave = null
+        if (uri != null && attachment != null) {
+            coroutineScope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        appContext.contentResolver.openOutputStream(uri, "wt")?.use { it.write(attachment.bytes) }
+                            ?: error("Не удалось сохранить файл.")
+                    }
+                } catch (error: Exception) {
+                    p2pError = error.message ?: "Не удалось сохранить вложение."
+                }
+            }
+        }
+    }
+    if (sendWarningText != null) {
+        AlertDialog(
+            onDismissRequest = { sendWarningText = null; sendWarningReasons = emptyList() },
+            title = { Text("Проверь сообщение перед отправкой") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    sendWarningReasons.forEach { Text("• $it", color = MaterialTheme.colorScheme.error) }
+                    Text("Проверка выполняется только на устройстве и может ошибаться. Она не является антивирусом и не гарантирует безопасность.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val text = sendWarningText
+                    sendWarningText = null
+                    sendWarningReasons = emptyList()
+                    if (!text.isNullOrBlank()) sendTextNow(text)
+                }) { Text("Всё равно отправить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { sendWarningText = null; sendWarningReasons = emptyList() }) { Text("Отмена") }
+            }
+        )
+    }
+    Scaffold(
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                NavigationBarItem(selected = selectedTab == 0, onClick = { selectedTab = 0 }, icon = { Text("💬") }, label = { Text("Чаты") })
+                NavigationBarItem(selected = selectedTab == 1, onClick = { selectedTab = 1 }, icon = { Text("👥") }, label = { Text("Контакты") })
+                NavigationBarItem(selected = selectedTab == 2, onClick = { selectedTab = 2 }, icon = { Text("👤") }, label = { Text("Профиль") })
+            }
+        }
+    ) { innerPadding ->
+    Column(Modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp)) {
+        if (selectedTab == 2) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val avatarBitmap = remember(avatarUri) {
+                    runCatching { if (avatarUri.isBlank()) null else appContext.contentResolver.openInputStream(Uri.parse(avatarUri))?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
+                }
+                Box(Modifier.size(54.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer).clickable { avatarPicker.launch(arrayOf("image/*")) }, contentAlignment = Alignment.Center) {
+                    if (avatarBitmap != null) Image(bitmap = avatarBitmap, contentDescription = "Аватар профиля", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    else Image(painter = painterResource(id = R.drawable.ic_nexter_logo), contentDescription = "Аватар Nexter", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                }
+                Column {
+                    Text(nickname, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text("Nexter ID: $userId", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Нажми на фото, чтобы изменить", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
+            }
+            Text("0.4.0", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), fontSize = 12.sp)
         }
         Spacer(Modifier.height(12.dp))
+        }
+        if (selectedTab == 2) {
         Button(onClick = { adminDialog = true; adminPassword = ""; adminError = "" }, modifier = Modifier.fillMaxWidth()) { Text("Панель администратора") }
         if (adminDialog) {
             AlertDialog(
-                onDismissRequest = { adminDialog = false; adminPassword = "" },
-                title = { Text(if (adminUnlocked) "Панель администратора" else if (adminStore.isConfigured()) "Вход администратора" else "Создание пароля владельца") },
+                onDismissRequest = { adminDialog = false; adminPassword = ""; if (adminUnlocked) adminStore.clearSession() },
+                title = { Text(if (adminUnlocked) "Панель администратора" else "Вход владельца") },
                 text = {
                     Column {
-                        Text(if (adminUnlocked) "Локальная демонстрационная панель. Управление пользователями появится после создания серверной системы аккаунтов и ролей." else if (adminStore.isConfigured()) "Введите пароль владельца." else "Задайте пароль длиной не менее 12 символов. Он останется на этом устройстве; не отправляйте его в чат и не сохраняйте в GitHub.")
+                        Text(if (adminUnlocked) "Авторизация подтверждена сервером. Панель не получает скрытый доступ к личным перепискам и не расшифровывает E2EE-сообщения." else "Введите пароль владельца. Он проверяется сервером Nexter; создать новую учётную запись администратора из приложения нельзя.")
                         if (!adminUnlocked) {
                             Spacer(Modifier.height(10.dp))
-                            OutlinedTextField(value = adminPassword, onValueChange = { adminPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Пароль администратора") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                            OutlinedTextField(value = adminPassword, onValueChange = { adminPassword = it.take(256) }, modifier = Modifier.fillMaxWidth(), label = { Text("Пароль администратора") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
                         }
                         if (adminError.isNotBlank()) Text(adminError, color = MaterialTheme.colorScheme.error)
                     }
                 },
                 confirmButton = {
-                    if (adminUnlocked) TextButton(onClick = { adminUnlocked = false; adminDialog = false }) { Text("Закрыть") }
+                    if (adminUnlocked) TextButton(onClick = { adminStore.clearSession(); adminUnlocked = false; adminDialog = false }) { Text("Закрыть") }
                     else TextButton(onClick = {
-                        try {
-                            if (adminStore.isConfigured()) {
-                                if (adminStore.verify(adminPassword.toCharArray())) { adminUnlocked = true; adminError = "" } else adminError = "Неверный пароль."
-                            } else { adminStore.setPassword(adminPassword.toCharArray()); adminUnlocked = true; adminError = "" }
-                            adminPassword = ""
-                        } catch (_: Exception) { adminError = "Не удалось сохранить пароль. Минимум 12 символов." }
-                    }, enabled = adminPassword.length >= if (adminStore.isConfigured()) 1 else 12) { Text(if (adminStore.isConfigured()) "Войти" else "Сохранить пароль") }
+                        val candidate = adminPassword
+                        adminPassword = ""
+                        adminError = "Проверка пароля…"
+                        coroutineScope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { adminStore.login(candidate.toCharArray()) }
+                                adminUnlocked = true
+                                adminError = ""
+                            } catch (error: Exception) {
+                                adminError = error.message ?: "Не удалось проверить пароль."
+                            }
+                        }
+                    }, enabled = adminPassword.length >= 12) { Text("Войти") }
                 },
                 dismissButton = { if (!adminUnlocked) TextButton(onClick = { adminDialog = false; adminPassword = "" }) { Text("Отмена") } }
             )
@@ -187,23 +423,518 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         Spacer(Modifier.height(20.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
-                Text("Твой Nexor ID", fontWeight = FontWeight.SemiBold)
+                Text("Твой Nexter ID", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Text(userId, color = MaterialTheme.colorScheme.primary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
-                Text("Это локальный идентификатор профиля. Он ещё не зарегистрирован на сервере.")
+                Text("Это твой идентификатор для поиска и добавления контактов.")
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("Описание профиля", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = profileDescription,
+                    onValueChange = {
+                        profileDescription = it.take(160)
+                        profilePrefs.edit().putString("description", profileDescription).apply()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Расскажи немного о себе") },
+                    placeholder = { Text("Например: привет! Я в Nexter.") },
+                    minLines = 2,
+                    maxLines = 4
+                )
+                Text("До 160 символов. Описание хранится на этом устройстве.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Как пользоваться Nexter", fontWeight = FontWeight.SemiBold)
+                Text("1. Открой «Контакты» и введи Nexter ID собеседника.")
+                Text("2. Найди профиль и сверь полный отпечаток ключа с человеком по другому каналу.")
+                Text("3. Сохрани проверенный контакт — он появится в списке чатов.")
+                Text("4. Открой «Чаты», чтобы перейти к переписке.")
             }
         }
         Spacer(Modifier.height(16.dp))
-        Text("Сообщения", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("Мой ключевой набор", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("Создай постоянные ключи этого устройства и передай публичный набор собеседнику. Приватные ключи остаются в Android Keystore и не входят в этот текст.")
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        coroutineScope.launch {
+                            localIdentityStatus = "Создаю или загружаю ключи…"
+                            try {
+                                val bundle = withContext(Dispatchers.IO) {
+                                    val encryption = MessageCryptoIdentityStore(appContext).loadOrCreate()
+                                    val signing = MessageSigningIdentityStore(appContext).loadOrCreate()
+                                    ContactIdentityBundle(
+                                        nexorId = userId,
+                                        encryptionPublicKeyJson = encryption.exportPublicKey(),
+                                        signingPublicKeyJson = signing.exportPublicKey()
+                                    )
+                                }
+                                localIdentityBundleJson = bundle.encode()
+                                localIdentityStatus = "Публичный набор готов. Передавай его собеседнику, а отпечаток сверяйте отдельно."
+                            } catch (error: Exception) {
+                                localIdentityStatus = error.message ?: "Не удалось создать ключи на этом устройстве."
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Создать мой публичный набор") }
+                Button(
+                    onClick = {
+                        coroutineScope.launch {
+                            directoryStatus = "Регистрирую профиль в каталоге…"
+                            try {
+                                val bundle = withContext(Dispatchers.IO) {
+                                    val encryption = MessageCryptoIdentityStore(appContext).loadOrCreate()
+                                    val signing = MessageSigningIdentityStore(appContext).loadOrCreate()
+                                    ContactIdentityBundle(userId, encryption.exportPublicKey(), signing.exportPublicKey())
+                                }
+                                localIdentityBundleJson = bundle.encode()
+                                val updated = withContext(Dispatchers.IO) {
+                                    val client = NexterDirectoryClient()
+                                    val proofStore = DirectoryProofKeyStore()
+                                    val (challengeId, challenge) = client.createChallenge(userId)
+                                    val ownerPublicKey = proofStore.publicKeyBase64(userId)
+                                    val signature = proofStore.sign(userId, challenge)
+                                    client.register(UserProfile(nickname, userId), bundle, ownerPublicKey, challengeId, signature)
+                                }
+                                directoryStatus = if (updated) "Профиль и ключи обновлены в каталоге." else "Профиль зарегистрирован. Теперь тебя можно найти по Nexter ID."
+                            } catch (error: Exception) {
+                                directoryStatus = error.message ?: "Не удалось зарегистрировать профиль."
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Зарегистрировать Nexter ID") }
+                if (directoryStatus.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(directoryStatus, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                }
+                if (localIdentityStatus.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(localIdentityStatus, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                }
+                if (localIdentityBundleJson.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    val localBundle = runCatching { ContactIdentityBundle.decode(localIdentityBundleJson) }.getOrNull()
+                    if (localBundle != null) {
+                        Text("Мой отпечаток: ${localBundle.fingerprint()}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    }
+                    SelectionContainer {
+                        Text(localIdentityBundleJson, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
+                    }
+                    Text("Нажми и удерживай текст, чтобы скопировать публичный набор.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
+            }
+        }
+        }
+        if (selectedTab == 1) {
+        Spacer(Modifier.height(16.dp))
+        Text("Контакты", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Добавить контакт", fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(value = contactIdInput, onValueChange = { contactIdInput = it.filter { ch -> ch.isLetterOrDigit() }.take(32) }, modifier = Modifier.fillMaxWidth(), label = { Text("Nexter ID") }, singleLine = true)
+                Button(onClick = {
+                    val requestedId = contactIdInput.trim().uppercase()
+                    contactLookupMessage = "Ищу профиль $requestedId…"
+                    coroutineScope.launch {
+                        try {
+                            val profile = withContext(Dispatchers.IO) { NexterDirectoryClient().lookup(requestedId) }
+                            if (profile == null) {
+                                contactLookupMessage = "Профиль с таким Nexter ID не найден. Попроси пользователя зарегистрировать его."
+                            } else {
+                                val candidate = ContactIdentityBundle.decode(profile.identityBundle)
+                                require(candidate.nexorId == profile.nexterId) { "ID профиля не совпадает с набором ключей." }
+                                contactCandidate = candidate
+                                contactBundleDraft = candidate.encode()
+                                contactFingerprintInput = ""
+                                contactTrustMessage = "Сверь полный отпечаток с пользователем через другой канал, прежде чем сохранять контакт."
+                                contactLookupMessage = "Найден профиль: " + profile.nickname + " (ID: " + profile.nexterId + "). Проверь отпечаток ниже."
+                            }
+                        } catch (error: Exception) {
+                            contactLookupMessage = error.message ?: "Не удалось связаться с каталогом."
+                        }
+                    }
+                }, enabled = contactIdInput.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Добавить контакт") }
+                if (contactLookupMessage.isNotBlank()) Text(contactLookupMessage, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                OutlinedButton(onClick = {
+                    val inviteCode = UUID.randomUUID().toString().replace("-", "")
+                    val invite = "${NexterDirectoryClient.BASE_URL}/invite/$userId?code=$inviteCode"
+                    val deepLink = "nexter://invite?from=$userId&code=$inviteCode"
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "Приглашаю тебя в Nexter Messenger!\\nМой Nexter ID: $userId\\nСсылка-приглашение: $invite\\nЕсли ссылка не откроется автоматически: $deepLink")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    appContext.startActivity(Intent.createChooser(shareIntent, "Пригласить в Nexter").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }, modifier = Modifier.fillMaxWidth()) { Text("Создать отдельное приглашение") }
+                Text("Каждое нажатие создаёт новую ссылку. Она передаёт Nexter ID приглашающего; перед сохранением контакта всё равно нужно сверить отпечаток ключа.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         Spacer(Modifier.height(8.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
-                Text("Пока здесь тихо", fontWeight = FontWeight.SemiBold)
+                Text("Проверенные контакты", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
-                Text("Отправка сообщений появится после подключения сервера и полноценного сквозного шифрования.")
+                if (trustedContacts.isEmpty()) {
+                    Text("Пока нет сохранённых контактов. Добавь публичный набор ниже и сверь отпечаток через другой канал.")
+                } else {
+                    trustedContacts.forEach { contact ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(contact.nexorId, fontWeight = FontWeight.Medium)
+                                Text(contact.fingerprint().take(16) + "…", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                            }
+                            TextButton(onClick = {
+                                contactCandidate = contact
+                                contactBundleDraft = contact.encode()
+                                contactFingerprintInput = ""
+                                contactTrustMessage = "Выбран сохранённый контакт. Его ключ уже хранится как проверенный на этом устройстве."
+                            }) { Text("Выбрать") }
+                        }
+                    }
+                }
             }
         }
+        Spacer(Modifier.height(16.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("Проверка ключа контакта", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("Вставь набор публичных ключей контакта. Сверь полный отпечаток с человеком через другой доверенный канал. Сам по себе QR или текстовый набор ещё не доказывает личность.")
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = contactBundleDraft,
+                    onValueChange = { contactBundleDraft = it.take(32_768); contactCandidate = null; contactTrustMessage = "" },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Набор контакта (JSON)") },
+                    minLines = 3
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        try {
+                            contactCandidate = ContactIdentityBundle.decode(contactBundleDraft.trim())
+                            contactFingerprintInput = ""
+                            contactTrustMessage = "Набор прочитан. Теперь сравни отпечаток ниже с контактом."
+                        } catch (error: Exception) {
+                            contactCandidate = null
+                            contactTrustMessage = "Не удалось прочитать набор: ${error.message ?: "неверный формат"}"
+                        }
+                    },
+                    enabled = contactBundleDraft.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Проверить набор") }
+                contactCandidate?.let { candidate ->
+                    Spacer(Modifier.height(10.dp))
+                    Text("Nexor ID: ${candidate.nexorId}", fontWeight = FontWeight.SemiBold)
+                    Text("Отпечаток SHA-256:", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                    Text(candidate.fingerprint(), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = contactFingerprintInput,
+                        onValueChange = { contactFingerprintInput = it.take(100) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Введи сверенный отпечаток") },
+                        minLines = 2
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            try {
+                                val existing = trustedContactStore.find(candidate.nexorId)
+                                when (ContactTrustPolicy.evaluate(existing, candidate)) {
+                                    ContactTrustStatus.KEY_CHANGED -> {
+                                        if (ContactTrustPolicy.matchesDisplayedFingerprint(candidate, contactFingerprintInput)) {
+                                            pendingKeyChange = candidate
+                                        } else {
+                                            contactTrustMessage = "Отпечаток не совпадает. Ключ не сохранён."
+                                        }
+                                    }
+                                    else -> {
+                                        trustedContactStore.saveAfterFingerprintConfirmation(candidate, contactFingerprintInput)
+                                        trustedContacts = (trustedContacts.filterNot { it.nexorId == candidate.nexorId } + candidate).sortedBy { it.nexorId }
+                                        contactTrustMessage = "Контакт сохранён как проверенный на этом устройстве."
+                                    }
+                                }
+                            } catch (error: Exception) {
+                                contactTrustMessage = error.message ?: "Не удалось сохранить контакт."
+                            }
+                        },
+                        enabled = contactFingerprintInput.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Сохранить после сверки") }
+                }
+                if (contactTrustMessage.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(contactTrustMessage, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                }
+            }
+        }
+        if (pendingKeyChange != null) {
+            AlertDialog(
+                onDismissRequest = { pendingKeyChange = null },
+                title = { Text("Ключ контакта изменился") },
+                text = { Text("Отпечаток нового ключа совпал с введённым. Замена старого доверенного ключа может означать переустановку устройства или подмену. Продолжай только если отдельно подтвердил новый отпечаток с этим человеком.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val candidate = pendingKeyChange
+                        if (candidate != null) {
+                            try {
+                                trustedContactStore.saveAfterFingerprintConfirmation(
+                                    candidate, contactFingerprintInput, explicitlyConfirmedKeyChange = true
+                                )
+                                trustedContacts = (trustedContacts.filterNot { it.nexorId == candidate.nexorId } + candidate).sortedBy { it.nexorId }
+                                contactTrustMessage = "Новый ключ сохранён после явного подтверждения."
+                            } catch (error: Exception) {
+                                contactTrustMessage = error.message ?: "Не удалось обновить ключ."
+                            }
+                        }
+                        pendingKeyChange = null
+                    }) { Text("Подтверждаю замену") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingKeyChange = null }) { Text("Отмена") }
+                }
+            )
+        }
+        }
+        if (selectedTab == 0 && trustedContacts.isEmpty()) {
+            Text("Чаты", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+        if (selectedTab == 0 && trustedContacts.isNotEmpty()) {
+        Spacer(Modifier.height(16.dp))
+        Text("Все чаты", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(12.dp)) {
+                trustedContacts.forEach { contact ->
+                    val conversationId = stableConversationId(userId, contact.nexorId)
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            activeConversationId = conversationId
+                            coroutineScope.launch {
+                                chatLines = withContext(Dispatchers.IO) {
+                                    formatChatHistory(EncryptedMessageHistoryStore(appContext).readConversation(conversationId))
+                                }
+                            }
+                        }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                            Text(contact.nexorId.take(1), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(contact.nexorId, fontWeight = FontWeight.SemiBold)
+                            Text(if (activeConversationId == conversationId) "Выбранный чат" else "Открыть переписку", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
+                        }
+                        Text("›", fontSize = 24.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    if (contact != trustedContacts.last()) Divider()
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("P2P-переписка", fontWeight = FontWeight.SemiBold)
+                if (activeConversationId.isNotBlank()) {
+                    Text("Выбранный чат: " + trustedContacts.firstOrNull { stableConversationId(userId, it.nexorId) == activeConversationId }?.nexorId.orEmpty(), fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Сигналинг Nexor уже настроен. Адрес можно оставить стандартным или заменить своим WSS-сервером. Сервер помогает устройствам установить P2P-соединение и не пересылает текст переписки.")
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = signalingUrl,
+                    onValueChange = { signalingUrl = it.trim() },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Адрес сигналинга (wss://)") },
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = roomToken,
+                    onValueChange = { roomToken = it.filter { ch -> ch.isLetterOrDigit() }.take(64) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Одноразовый токен комнаты (32–64 hex)") },
+                    singleLine = true
+                )
+                OutlinedButton(
+                    onClick = { roomToken = generateRoomToken() },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Создать код P2P-сеанса") }
+                if (roomToken.isNotBlank()) {
+                    SelectionContainer {
+                        Text("Код для второго устройства: $roomToken", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Text("Токен рассчитан на двух участников, одно использование и ограниченное время жизни комнаты. Передавай его только нужному собеседнику.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Я создаю соединение", modifier = Modifier.weight(1f))
+                    Switch(checked = initiator, onCheckedChange = { initiator = it })
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Состояние: $p2pStatus", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                if (p2pError.isNotBlank()) Text(p2pError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                if (p2pSession != null) {
+                    Spacer(Modifier.height(10.dp))
+                    if (chatLines.isEmpty()) {
+                        Box(
+                            Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "Сообщений пока нет. Напиши первым!",
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                fontSize = 13.sp
+                            )
+                        }
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(min = 80.dp, max = 360.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            chatLines.takeLast(60).forEach { line ->
+                                val outgoing = line.startsWith("Я:")
+                                val statusOnly = line.startsWith("✓ Доставлено:")
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start
+                                ) {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(if (statusOnly) 0.72f else 0.86f),
+                                        shape = RoundedCornerShape(
+                                            topStart = 16.dp,
+                                            topEnd = 16.dp,
+                                            bottomStart = if (outgoing) 16.dp else 4.dp,
+                                            bottomEnd = if (outgoing) 4.dp else 16.dp
+                                        ),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = when {
+                                                statusOnly -> MaterialTheme.colorScheme.surfaceVariant
+                                                outgoing -> MaterialTheme.colorScheme.primaryContainer
+                                                else -> MaterialTheme.colorScheme.surfaceVariant
+                                            }
+                                        )
+                                    ) {
+                                        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                                            val body = chatBody(line)
+                                            val attachment = runCatching { ChatAttachmentCodec.decodeOrNull(body) }.getOrNull()
+                                            Text(
+                                                if (attachment != null) "📎 ${attachment.fileName} · ${attachment.bytes.size} байт" else body,
+                                                fontSize = 14.sp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (attachment != null) {
+                                                TextButton(
+                                                    onClick = {
+                                                        attachmentToSave = attachment
+                                                        attachmentSaveLauncher.launch(attachment.fileName)
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                                                ) { Text("Сохранить файл") }
+                                            }
+                                            if (outgoing && !statusOnly) {
+                                                Text(
+                                                    when {
+                                                        line.contains("доставлено", ignoreCase = true) -> "✓✓ Доставлено"
+                                                        line.contains("ожидает отправки", ignoreCase = true) ||
+                                                            line.contains("сохранено", ignoreCase = true) ||
+                                                            line.contains("ожидает соединения", ignoreCase = true) -> "◷ Ожидает отправки"
+                                                        else -> "✓ Отправлено · ждём подтверждения"
+                                                    },
+                                                    modifier = Modifier.align(Alignment.End).padding(top = 3.dp),
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        TextButton(onClick = { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
+                            Text("Включить уведомления")
+                        }
+                    }
+                    if (notificationStatus.isNotBlank()) {
+                        Text(notificationStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                    }
+                    Text("Вложения до 96 КБ. Уведомления работают, пока P2P-сессия активна; push при закрытом приложении ещё не настроен.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { attachmentPicker.launch(arrayOf("*/*")) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)
+                        ) { Text("＋") }
+                        Spacer(Modifier.width(6.dp))
+                        OutlinedTextField(
+                            value = chatDraft,
+                            onValueChange = { chatDraft = it.take(8_000) },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("Сообщение…") },
+                            maxLines = 4,
+                            shape = RoundedCornerShape(24.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                val text = chatDraft.trim()
+                                if (p2pSession != null && text.isNotEmpty()) {
+                                    val warnings = messageSafetyWarnings(text)
+                                    if (warnings.isNotEmpty()) {
+                                        sendWarningText = text
+                                        sendWarningReasons = warnings
+                                    } else {
+                                        sendTextNow(text)
+                                    }
+                                }
+                            },
+                            enabled = chatDraft.isNotBlank(),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                            shape = RoundedCornerShape(20.dp)
+                        ) { Text("➤") }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val session = p2pSession
+                            if (session != null) coroutineScope.launch {
+                                val count = withContext(Dispatchers.IO) { session.retryPending() }
+                                p2pStatus = "Повторная отправка: принято каналом $count"
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Повторить недоставленные") }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Важно: прямой P2P может раскрыть сетевой адрес собеседнику. Если собеседник офлайн, сообщение останется только на устройстве отправителя до повторной отправки. Не отправляй секреты через тестовую сборку.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+            }
+        }
+        }
+        if (selectedTab == 2) {
         Spacer(Modifier.height(16.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
@@ -244,7 +975,9 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     Text("• Профиль хранится в зашифрованном виде в приватном хранилище приложения; ключ создаёт Android Keystore.")
                     Text("• Пароль панели администратора хранится как солёный PBKDF2-HMAC-SHA256-верификатор, а не как открытый текст.")
                     Text("• Проверка текста и ссылок выполняется локально эвристиками; она может ошибаться и не является антивирусом.")
-                    Text("• Переписки пока нет: сервер доставки, E2EE, проверка ключей собеседника и синхронизация устройств не реализованы.")
+                    Text("• Ветка содержит WebRTC-сессию, подписанные зашифрованные сообщения, подтверждения доставки и повторы. Сигналинг размещён, но соединение между двумя телефонами ещё не проверено.")
+                    Text("• Небольшие вложения до 96 КБ проходят через тот же зашифрованный конверт. Большие файлы пока не поддерживаются.")
+                    Text("• Уведомления приходят только при активной P2P-сессии; push при закрытом приложении не настроен. TURN fallback тоже ещё не настроен.")
                     Text("• Локальный пароль администратора не защищает сервер и может быть обойдён при модификации приложения или компрометации устройства.")
                     Text("Не отправляй секретные данные через эту тестовую сборку.")
                 }
@@ -257,9 +990,13 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 Spacer(Modifier.height(8.dp))
                 StatusLine("Локальный профиль", "Зашифрован")
                 StatusLine("Ключ профиля", "Android Keystore")
-                StatusLine("Доставка сообщений", "Не подключена")
-                StatusLine("Сквозное шифрование", "Не реализовано")
-                StatusLine("Проверка ключей собеседника", "Не реализована")
+                StatusLine("WebRTC P2P-транспорт", "Интегрирован; тест двух устройств нужен")
+                StatusLine("Подтверждения и повторы", "Реализованы; тест двух устройств нужен")
+                StatusLine("Шифрование сообщений", "Прототип HPKE; аудит не проводился")
+                StatusLine("Проверка ключа контакта", "Ручная сверка отпечатка")
+                StatusLine("Вложения", "До 96 КБ")
+                StatusLine("Уведомления", "Только при активной сессии")
+                StatusLine("TURN fallback", "Не настроен")
             }
         }
         Spacer(Modifier.height(24.dp))
@@ -270,8 +1007,92 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             fontSize = 12.sp
         )
+        }
+    }
     }
 }
+
+
+private fun generateRoomToken(): String {
+    val bytes = ByteArray(32)
+    SecureRandom().nextBytes(bytes)
+    return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+}
+
+private const val DEFAULT_SIGNALING_URL = "wss://nexor-signaling-production-11ee73a2.up.railway.app"
+
+private const val NEXOR_NOTIFICATION_CHANNEL = "nexor_messages"
+
+private fun createNexorNotificationChannel(context: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val channel = NotificationChannel(
+            NEXOR_NOTIFICATION_CHANNEL,
+            "Сообщения Nexor",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply { description = "Уведомления о новых сообщениях Nexor" }
+        context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+}
+
+private fun postIncomingNotification(context: Context, senderId: String) {
+    if (Build.VERSION.SDK_INT >= 33 &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+    val intent = Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+    }
+    val pendingIntent = PendingIntent.getActivity(
+        context, 0, intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    val notification = NotificationCompat.Builder(context, NEXOR_NOTIFICATION_CHANNEL)
+        .setSmallIcon(android.R.drawable.sym_action_chat)
+        .setContentTitle("Nexor")
+        .setContentText("Новое сообщение от $senderId")
+        .setContentIntent(pendingIntent)
+        .setAutoCancel(true)
+        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .build()
+    runCatching { NotificationManagerCompat.from(context).notify(senderId.hashCode(), notification) }
+}
+
+private fun messageSafetyWarnings(text: String): List<String> {
+    val warnings = MessageSafetyChecks.findSensitiveData(text).map { it.explanation }.toMutableList()
+    val urls = Regex("""https?://[^\s<>()]+""", RegexOption.IGNORE_CASE).findAll(text).map { it.value }.toList()
+    urls.forEach { url ->
+        val finding = MessageSafetyChecks.inspectUrl(url)
+        if (finding.shouldWarn) {
+            warnings += "Ссылка требует внимания: " + finding.risks.joinToString { it.name }
+        }
+    }
+    return warnings.distinct()
+}
+
+private fun chatBody(line: String): String {
+    var body = line.substringAfter(": ", line)
+    listOf(" · доставлено", " · ожидает отправки", " · ожидает подтверждения").forEach {
+        body = body.removeSuffix(it)
+    }
+    return body
+}
+
+private fun stableConversationId(firstUserId: String, secondUserId: String): String {
+    val canonical = listOf(firstUserId, secondUserId).sorted().joinToString(":")
+    return MessageDigest.getInstance("SHA-256")
+        .digest(canonical.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+}
+
+private fun formatChatHistory(records: List<LocalMessageRecord>): List<String> =
+    records.map { record ->
+        val prefix = if (record.direction == MessageDirection.OUTGOING) "Я" else record.senderId
+        val suffix = when (record.deliveryState) {
+            MessageDeliveryState.DELIVERED -> " · доставлено"
+            MessageDeliveryState.PENDING -> " · ожидает отправки"
+            MessageDeliveryState.SENT_TO_TRANSPORT -> " · ожидает подтверждения"
+            MessageDeliveryState.RECEIVED -> ""
+        }
+        "$prefix: ${record.plaintext}$suffix"
+    }
 
 @Composable
 private fun StatusLine(label: String, status: String) {
