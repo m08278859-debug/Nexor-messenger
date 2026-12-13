@@ -15,7 +15,7 @@ This document distinguishes implemented prototype protections from unfinished wo
 - WSS signaling service forwards WebRTC negotiation metadata only.
 - Small attachments (up to 96 KiB) are embedded in the signed/encrypted message payload.
 - Optional notifications for received messages while the P2P session remains active.
-- Local heuristic text/link checks; message content is not uploaded for scanning.
+- Local heuristic text/link checks run before sending; message content is not uploaded for scanning. These checks are not a reputation database or antivirus.
 
 ## Important limitations
 
