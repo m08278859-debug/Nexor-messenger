@@ -19,8 +19,8 @@ import java.util.concurrent.ConcurrentLinkedQueue
  */
 class WebRtcP2PTransport(
     context: Context,
-    signalingUrl: String,
-    roomToken: String,
+    signalingUrl: String?,
+    roomToken: String?,
     localPeerId: String,
     private val initiator: Boolean,
     private val listener: Listener,
@@ -37,6 +37,7 @@ class WebRtcP2PTransport(
     interface Listener {
         fun onStateChanged(state: String)
         fun onEncryptedPayload(payload: String)
+        fun onLocalDescription(descriptionJson: String)
     }
 
     private val appContext = context.applicationContext
@@ -47,6 +48,8 @@ class WebRtcP2PTransport(
     private var dataChannel: DataChannel? = null
     @Volatile private var closed = false
     @Volatile private var signaling: P2PSignalingSocket? = null
+    @Volatile private var localDescriptionType: String? = null
+    @Volatile private var localDescriptionPublished = false
 
     init {
         val factory = sharedFactory(appContext)
@@ -64,6 +67,7 @@ class WebRtcP2PTransport(
             override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
             override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
                 listener.onStateChanged("ICE_GATHERING_" + state.name)
+                if (state == PeerConnection.IceGatheringState.COMPLETE) publishManualDescriptionIfReady()
             }
             override fun onIceCandidate(candidate: IceCandidate) {
                 val signal = JSONObject().put("type", "candidate").put("sdpMid", candidate.sdpMid)
@@ -84,20 +88,49 @@ class WebRtcP2PTransport(
             override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<org.webrtc.MediaStream>) = Unit
         }) ?: throw IllegalStateException("Could not create WebRTC peer connection")
 
-        signaling = P2PSignalingSocket(
-            signalingUrl, roomToken, localPeerId,
-            onSignal = ::handleSignal,
-            onState = listener::onStateChanged
-        )
-        while (true) {
-            val queuedSignal = pendingLocalSignals.poll() ?: break
-            signaling?.send(queuedSignal)
+        if (!signalingUrl.isNullOrBlank()) {
+            require(!roomToken.isNullOrBlank()) { "Room token is required for server signaling" }
+            signaling = P2PSignalingSocket(
+                signalingUrl, roomToken, localPeerId,
+                onSignal = ::handleSignal,
+                onState = listener::onStateChanged
+            )
+            while (true) {
+                val queuedSignal = pendingLocalSignals.poll() ?: break
+                signaling?.send(queuedSignal)
+            }
+        } else {
+            listener.onStateChanged("MANUAL_SIGNALING_READY")
         }
 
         if (initiator) {
             val channel = peerConnection!!.createDataChannel("nexor-chat-v1", DataChannel.Init().apply { ordered = true })
                 ?: throw IllegalStateException("Could not create WebRTC data channel")
             attachDataChannel(channel)
+            if (signaling == null) createOffer()
+        }
+    }
+
+    /** Apply an offer/answer JSON copied directly between the two devices. */
+    fun applyRemoteDescription(descriptionJson: String): Boolean {
+        if (closed || signaling != null) return false
+        return try {
+            val json = JSONObject(descriptionJson)
+            val type = json.getString("type")
+            val sdp = json.getString("sdp")
+            val sessionType = when (type) {
+                "offer" -> SessionDescription.Type.OFFER
+                "answer" -> SessionDescription.Type.ANSWER
+                else -> return false
+            }
+            setRemoteDescription(SessionDescription(sessionType, sdp)) {
+                if (sessionType == SessionDescription.Type.OFFER) createAnswer()
+                else listener.onStateChanged("MANUAL_ANSWER_APPLIED")
+            }
+            true
+        } catch (_: Exception) {
+            listener.onStateChanged("MANUAL_DESCRIPTION_INVALID")
+            false
         }
     }
 
@@ -186,12 +219,26 @@ class WebRtcP2PTransport(
     }
 
     private fun setLocalDescription(description: SessionDescription, type: String) {
+        localDescriptionType = type
+        localDescriptionPublished = false
         peerConnection?.setLocalDescription(object : SdpObserver {
-            override fun onSetSuccess() { signaling?.send(JSONObject().put("type", type).put("sdp", description.description)) }
+            override fun onSetSuccess() {
+                if (signaling != null) signaling?.send(JSONObject().put("type", type).put("sdp", description.description))
+                else if (peerConnection?.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE) publishManualDescriptionIfReady()
+            }
             override fun onSetFailure(error: String) { listener.onStateChanged("LOCAL_SDP_FAILED") }
             override fun onCreateSuccess(description: SessionDescription) = Unit
             override fun onCreateFailure(error: String) = Unit
         }, description)
+    }
+
+    private fun publishManualDescriptionIfReady() {
+        if (signaling != null || localDescriptionPublished || closed) return
+        val type = localDescriptionType ?: return
+        val sdp = peerConnection?.localDescription?.description ?: return
+        localDescriptionPublished = true
+        listener.onLocalDescription(JSONObject().put("type", type).put("sdp", sdp).toString())
+        listener.onStateChanged("MANUAL_DESCRIPTION_READY")
     }
 
     private fun setRemoteDescription(description: SessionDescription, afterSet: () -> Unit) {
