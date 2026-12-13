@@ -228,27 +228,11 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     LaunchedEffect(initialInviteId) {
         if (initialInviteId.isNotBlank()) {
             selectedTab = 1
-            contactLookupMessage = "Открываю приглашение и ищу профиль…"
-            try {
-                val profile = withContext(Dispatchers.IO) { NexterDirectoryClient().lookup(initialInviteId) }
-                if (profile == null) {
-                    contactLookupMessage = "Приглашение получено, но профиль не найден. Попроси отправителя зарегистрировать Nexter ID."
-                } else {
-                    val candidate = ContactIdentityBundle.decode(profile.identityBundle)
-                    require(candidate.nexorId == profile.nexterId) { "ID профиля не совпадает с набором ключей." }
-                    contactIdInput = profile.nexterId
-                    contactCandidate = candidate
-                    contactBundleDraft = candidate.encode()
-                    contactFingerprintInput = ""
-                    contactTrustMessage = "Сверь полный отпечаток с отправителем через другой канал, прежде чем сохранять контакт."
-                    contactLookupMessage = "Приглашение от ${profile.nickname} найдено. Проверь отпечаток ключа ниже."
-                }
-            } catch (error: Exception) {
-                contactLookupMessage = error.message ?: "Не удалось открыть приглашение."
-            }
+            contactIdInput = initialInviteId.filter { it.isLetterOrDigit() }.take(32)
+            contactLookupMessage = "Приглашение получено. Каталог отключён: попроси отправителя передать публичный JSON-набор ключей, вставь его ниже и сверь SHA-256 отпечаток."
         }
     }
-    fun sendTextNow(text: String) {
+        fun sendTextNow(text: String) {
         val session = p2pSession ?: return
         chatDraft = ""
         coroutineScope.launch {
@@ -490,37 +474,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Создать мой публичный набор") }
-                Button(
-                    onClick = {
-                        coroutineScope.launch {
-                            directoryStatus = "Регистрирую профиль в каталоге…"
-                            try {
-                                val bundle = withContext(Dispatchers.IO) {
-                                    val encryption = MessageCryptoIdentityStore(appContext).loadOrCreate()
-                                    val signing = MessageSigningIdentityStore(appContext).loadOrCreate()
-                                    ContactIdentityBundle(userId, encryption.exportPublicKey(), signing.exportPublicKey())
-                                }
-                                localIdentityBundleJson = bundle.encode()
-                                val updated = withContext(Dispatchers.IO) {
-                                    val client = NexterDirectoryClient()
-                                    val proofStore = DirectoryProofKeyStore()
-                                    val (challengeId, challenge) = client.createChallenge(userId)
-                                    val ownerPublicKey = proofStore.publicKeyBase64(userId)
-                                    val signature = proofStore.sign(userId, challenge)
-                                    client.register(UserProfile(nickname, userId), bundle, ownerPublicKey, challengeId, signature)
-                                }
-                                directoryStatus = if (updated) "Профиль и ключи обновлены в каталоге." else "Профиль зарегистрирован. Теперь тебя можно найти по Nexter ID."
-                            } catch (error: Exception) {
-                                directoryStatus = error.message ?: "Не удалось зарегистрировать профиль."
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Зарегистрировать Nexter ID") }
-                if (directoryStatus.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(directoryStatus, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
-                }
+                Text("Центральный каталог профилей отключён. Контакты добавляются напрямую по публичному набору ключей.", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                 if (localIdentityStatus.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Text(localIdentityStatus, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
@@ -545,42 +499,17 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Добавить контакт", fontWeight = FontWeight.SemiBold)
-                OutlinedTextField(value = contactIdInput, onValueChange = { contactIdInput = it.filter { ch -> ch.isLetterOrDigit() }.take(32) }, modifier = Modifier.fillMaxWidth(), label = { Text("Nexter ID") }, singleLine = true)
-                Button(onClick = {
-                    val requestedId = contactIdInput.trim().uppercase()
-                    contactLookupMessage = "Ищу профиль $requestedId…"
-                    coroutineScope.launch {
-                        try {
-                            val profile = withContext(Dispatchers.IO) { NexterDirectoryClient().lookup(requestedId) }
-                            if (profile == null) {
-                                contactLookupMessage = "Профиль с таким Nexter ID не найден. Попроси пользователя зарегистрировать его."
-                            } else {
-                                val candidate = ContactIdentityBundle.decode(profile.identityBundle)
-                                require(candidate.nexorId == profile.nexterId) { "ID профиля не совпадает с набором ключей." }
-                                contactCandidate = candidate
-                                contactBundleDraft = candidate.encode()
-                                contactFingerprintInput = ""
-                                contactTrustMessage = "Сверь полный отпечаток с пользователем через другой канал, прежде чем сохранять контакт."
-                                contactLookupMessage = "Найден профиль: " + profile.nickname + " (ID: " + profile.nexterId + "). Проверь отпечаток ниже."
-                            }
-                        } catch (error: Exception) {
-                            contactLookupMessage = error.message ?: "Не удалось связаться с каталогом."
-                        }
-                    }
-                }, enabled = contactIdInput.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Добавить контакт") }
+                OutlinedTextField(value = contactIdInput, onValueChange = { contactIdInput = it.filter { ch -> ch.isLetterOrDigit() }.take(32) }, modifier = Modifier.fillMaxWidth(), label = { Text("Nexter ID (для сверки)") }, singleLine = true)
                 if (contactLookupMessage.isNotBlank()) Text(contactLookupMessage, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                 OutlinedButton(onClick = {
-                    val inviteCode = UUID.randomUUID().toString().replace("-", "")
-                    val invite = "${NexterDirectoryClient.BASE_URL}/invite/$userId?code=$inviteCode"
-                    val deepLink = "nexter://invite?from=$userId&code=$inviteCode"
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, "Приглашаю тебя в Nexter Messenger!\\nМой Nexter ID: $userId\\nСсылка-приглашение: $invite\\nЕсли ссылка не откроется автоматически: $deepLink")
+                        putExtra(Intent.EXTRA_TEXT, "Мой Nexter ID: " + userId + "\nПубличный набор ключей:\n" + localIdentityBundleJson + "\nСверь SHA-256 отпечаток через другой доверенный канал.")
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    appContext.startActivity(Intent.createChooser(shareIntent, "Пригласить в Nexter").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }, modifier = Modifier.fillMaxWidth()) { Text("Создать отдельное приглашение") }
-                Text("Каждое нажатие создаёт новую ссылку. Она передаёт Nexter ID приглашающего; перед сохранением контакта всё равно нужно сверить отпечаток ключа.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
+                    appContext.startActivity(Intent.createChooser(shareIntent, "Передать публичные ключи").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }, modifier = Modifier.fillMaxWidth()) { Text("Передать мой публичный набор") }
+                Text("Чтобы добавить собеседника, вставь его JSON-набор в блок «Проверка ключа контакта» ниже. Поиск по Nexter ID через сервер больше не используется.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
             }
         }
         Spacer(Modifier.height(8.dp))
