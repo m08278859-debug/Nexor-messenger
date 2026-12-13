@@ -1,34 +1,40 @@
 # Nexor Messenger
 
-Android-first messenger project. Current version: **0.2.0 (local profile protection)**.
+Android-first P2P messenger prototype. Current app version: **0.2.0**.
 
-## Current implementation
+## Implemented in the feature branch
 
 - Native Android app using Kotlin and Jetpack Compose.
-- Local nickname profile (2–24 characters) and random Nexor ID.
-- Profile is encrypted with AES-256-GCM before local storage.
-- The encryption key is generated and held by Android Keystore.
-- Migration from the 0.1.0 local profile format.
-- No phone number, email, Google account, network permissions, analytics, or ads.
-- The UI distinguishes local profile encryption from end-to-end message encryption.
-- A local owner-password setup/login gate is present; it stores a salted PBKDF2-HMAC-SHA256 verifier, not the password. This is only a prototype UI gate, not server-enforced admin authorization.
-- An in-app local text checker warns about possible password/PIN-like text, contextual one-time codes, possible phone numbers, and selected suspicious URL structures. The text is checked on-device only; this is a heuristic helper, not antivirus, not a reputation service, and it does not send messages.
+- Local nickname profile and random Nexor ID.
+- Local profile encryption with Android Keystore.
+- HPKE message-encryption primitive (X25519 / HKDF-SHA256 / AES-256-GCM).
+- Separate ECDSA P-256 signing identity and signed encrypted-message envelope.
+- Android Keystore-wrapped keyset stores (not yet connected to app startup).
+- WebRTC reliable/ordered data-channel transport foundation.
+- WSS signaling client and a minimal Node.js signaling prototype that forwards WebRTC negotiation data only.
+- Unit tests for cryptographic envelope creation, recipient-only decryption, signature checks and tampering.
+- GitHub Actions workflow runs unit tests and assembles a debug APK.
 
-## Important limitations
+## Not yet a usable internet messenger
 
-This is not yet an internet messenger. Profiles are not registered with a server, contacts cannot be invited, and messages are not delivered. **End-to-end encryption for conversations has not been implemented.** Do not use this prototype to send private information.
+The P2P transport is a code foundation, not a completed chat feature. The app UI does not yet create contacts or connect two users; no WSS signaling service is deployed; TURN fallback is not configured; crypto identities and verified contact keys are not wired into app startup; incoming messages are not yet verified, decrypted and saved in a local conversation history; acknowledgements, retry, duplicate/replay protection and two-device tests are still outstanding.
 
-## Security direction
+Do not use this prototype for private conversations or describe it as complete end-to-end encrypted messaging.
 
-Before network messaging is enabled, adopt a maintained and reviewed E2EE protocol/library, implement identity-key verification and asynchronous session setup, protect keys on each device, and build a relay that only handles ciphertext. Do not implement custom cryptography or claim security before testing.
+## P2P and privacy model
 
-The planned invitation system will use owner approval. A public link must only create a join request, never grant automatic access. The administrator must not be able to read private E2EE message contents.
+- The signaling service exchanges only WebRTC offer/answer/ICE negotiation messages. It is not a message mailbox and must not store chat history or private keys.
+- After a peer connection is established, the intended path is direct device-to-device transfer over a WebRTC data channel.
+- TURN may be needed when direct connectivity fails. A TURN relay forwards encrypted transport packets; it is not offline message storage.
+- A direct P2P connection may expose network address metadata to the other peer.
+- Each device is intended to keep its own local conversation copy. With no store-and-forward service, an offline recipient receives messages only after reconnecting and retrying.
 
 ## Build
 
 Requires JDK 17 and Android SDK platform 35.
 
 ```bash
+gradle testDebugUnitTest
 gradle assembleDebug
 ```
 
