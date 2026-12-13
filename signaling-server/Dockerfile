@@ -6,6 +6,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm install --omit=dev --no-audit --no-fund
 
+RUN mkdir -p /app/data && chown node:node /app/data
 COPY --chown=node:node server.js ./server.js
 USER node
 
