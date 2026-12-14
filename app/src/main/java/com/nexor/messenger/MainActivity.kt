@@ -46,6 +46,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -241,6 +242,10 @@ private fun HomeScreen(
     var fileTransferProgress by remember { mutableStateOf<String?>(null) }
     var audioCallStatus by remember { mutableStateOf("Аудиозвонок не активен.") }
     var audioPrepared by remember { mutableStateOf(false) }
+    var videoPrepared by remember { mutableStateOf(false) }
+    var videoCameraEnabled by remember { mutableStateOf(true) }
+    var remoteVideoReady by remember { mutableStateOf(false) }
+    var videoCallStatus by remember { mutableStateOf("Видеозвонок не активен.") }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val appContext = LocalContext.current.applicationContext
     val fileTransferReceiver = remember(appContext) { P2PFileTransferReceiver(File(appContext.filesDir, "received_files")) }
