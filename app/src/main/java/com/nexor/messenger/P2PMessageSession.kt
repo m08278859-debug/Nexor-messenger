@@ -22,7 +22,8 @@ class P2PMessageSession(
     private val replayGuard: MessageReplayGuard,
     private val historyStore: EncryptedMessageHistoryStore,
     private val listener: Listener,
-    private val fallbackRelayClient: FallbackRelayClient? = null
+    private val fallbackRelayClient: FallbackRelayClient? = null,
+    private val turnServerConfig: TurnServerConfig? = null
 ) {
     interface Listener {
         fun onConnectionState(state: String)
@@ -44,6 +45,7 @@ class P2PMessageSession(
     private val transport = WebRtcP2PTransport(
         context = context,
         initiator = initiator,
+        turnServer = turnServerConfig,
         listener = object : WebRtcP2PTransport.Listener {
             override fun onStateChanged(state: String) {
                 listener.onConnectionState(state)
