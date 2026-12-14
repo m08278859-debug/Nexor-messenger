@@ -502,6 +502,69 @@ private fun HomeScreen(
             }
         )
     }
+    if (!contributionEnabled || !nodeRunning) {
+        Column(Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
+            Text("NEXOR · УЗЕЛ ХРАНЕНИЯ", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(16.dp))
+            Text("Для доступа к мессенджеру требуется выделить минимум 1 ГБ памяти.", fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            Text("По умолчанию предлагаем 1,5 ГБ. Это лимит для блоков Nexor в закрытой папке приложения, а не доступ к фотографиям, загрузкам или другим личным файлам. Место не резервируется заранее — оно используется только при записи блоков.")
+            Spacer(Modifier.height(10.dp))
+            Text("Важно: текущий узел доступен только в локальной сети. Общая сеть узлов и передача хранилища между пользователями ещё не подключены. Пока эта часть не готова, телефонный узел не делает память доступной всем пользователям Nexor.", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            Spacer(Modifier.height(16.dp))
+            Text("Свободно на устройстве: ${"%.2f".format(java.util.Locale.US, contributionStore.availableGiB())} ГБ", fontSize = 13.sp)
+            OutlinedTextField(
+                value = contributionGb,
+                onValueChange = { contributionGb = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(6) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Выделить, ГБ (минимум 1)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = {
+                    val amount = contributionGb.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
+                    if (amount == null || amount < 1.0) {
+                        contributionStatus = "Минимальный объём — 1 ГБ."
+                    } else if (amount > contributionStore.availableGiB()) {
+                        contributionStatus = "Недостаточно свободного места. Выбери не меньше 1 ГБ и не больше доступного объёма."
+                    } else {
+                        coroutineScope.launch {
+                            try {
+                                if (nodeRunning) {
+                                    StorageNodeService.stop(appContext)
+                                    delay(300)
+                                }
+                                val state = withContext(Dispatchers.IO) { contributionStore.enable(amount) }
+                                contributionEnabled = state.enabled
+                                contributionGb = state.gigabytes.toString()
+                                contributionNodeId = state.nodeId.orEmpty()
+                                StorageNodeService.start(appContext)
+                                var runtime = withContext(Dispatchers.IO) { nodeRuntimeStore.read() }
+                                repeat(15) {
+                                    if (runtime.running || runtime.message.startsWith("Не удалось")) return@repeat
+                                    delay(300)
+                                    runtime = withContext(Dispatchers.IO) { nodeRuntimeStore.read() }
+                                }
+                                nodeRunning = runtime.running
+                                nodeEndpoint = runtime.endpoint
+                                nodeRuntimeMessage = runtime.message
+                                contributionStatus = if (runtime.running) "Узел хранения запущен." else runtime.message.ifBlank { "Не удалось подтвердить запуск узла." }
+                            } catch (error: Exception) {
+                                contributionStatus = error.message ?: "Не удалось запустить узел хранения."
+                            }
+                        }
+                    }
+                },
+                enabled = !nodeRunning,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (contributionEnabled) "Запустить мой узел" else "Выделить память и запустить узел") }
+            if (contributionStatus.isNotBlank()) Text(contributionStatus, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            Text("Если не хочешь предоставлять память, не запускай узел — доступ к чатам останется закрыт. Ты можешь удалить приложение или профиль, чтобы прекратить участие.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+        }
+    } else {
     Scaffold(
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
@@ -768,8 +831,8 @@ private fun HomeScreen(
         Spacer(Modifier.height(12.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Пожертвовать память Nexor", fontWeight = FontWeight.SemiBold)
-                Text("Выбери объём свободного места, который ты готов предоставить мессенджеру. Это добровольно; участие можно отключить.")
+                Text("Обязательный узел хранения Nexor", fontWeight = FontWeight.SemiBold)
+                Text("Для доступа к чатам требуется активный узел с квотой не менее 1 ГБ. По умолчанию — 1,5 ГБ. Хранятся только блоки внутри закрытой папки приложения; личные файлы не сканируются. Отключение узла блокирует доступ к чатам.")
                 OutlinedTextField(
                     value = contributionGb,
                     onValueChange = { contributionGb = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(6) },
@@ -1866,6 +1929,7 @@ private fun HomeScreen(
             fontSize = 12.sp
         )
         }
+    }
     }
     }
 }
