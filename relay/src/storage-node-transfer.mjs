@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { validateDeliveryWindow } from "./queue-policy.mjs";
 
 const MAX_CHUNK_BYTES = 1024 * 1024;
 const MAX_OBJECT_BYTES = 24 * 1024 * 1024;
@@ -52,8 +53,10 @@ export function createStorageNodeTransfer({ pool, registry, users, authenticate,
         chunk_count INTEGER NOT NULL CHECK (chunk_count > 0),
         status VARCHAR(16) NOT NULL CHECK (status IN ('uploading','ready','downloading','downloaded','deleting','deleted','failed')),
         expires_at TIMESTAMPTZ NOT NULL,
+        deliver_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE storage_objects ADD COLUMN IF NOT EXISTS deliver_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
       CREATE TABLE IF NOT EXISTS storage_chunks (
         object_id VARCHAR(128) NOT NULL REFERENCES storage_objects(object_id) ON DELETE CASCADE,
         chunk_index INTEGER NOT NULL,
@@ -250,13 +253,17 @@ export function createStorageNodeTransfer({ pool, registry, users, authenticate,
         send(response, 413, { error: "Encrypted message exceeds storage pool limit" }); return true;
       }
       const digest = sha256(ciphertext);
+      const scheduledAt = Number(body?.scheduledAt ?? now());
+      const expiresAt = now() + 7 * 24 * 60 * 60 * 1000;
+      try { validateDeliveryWindow({ scheduledAt, expiresAt }, now()); }
+      catch (error) { send(response, 400, { error: error.message }); return true; }
       if (body.sha256 && body.sha256 !== digest) {
         send(response, 409, { error: "Ciphertext hash mismatch" }); return true;
       }
-      const duplicate = await pool.query("SELECT sender_id,recipient_id,sha256,status FROM storage_objects WHERE object_id=$1", [body.id]);
+      const duplicate = await pool.query("SELECT sender_id,recipient_id,sha256,status,deliver_at FROM storage_objects WHERE object_id=$1", [body.id]);
       if (duplicate.rowCount) {
         const row = duplicate.rows[0];
-        if (row.sender_id !== userId || row.recipient_id !== body.recipientId || row.sha256 !== digest) {
+        if (row.sender_id !== userId || row.recipient_id !== body.recipientId || row.sha256 !== digest || new Date(row.deliver_at).getTime() !== scheduledAt) {
           send(response, 409, { error: "Message ID collision" }); return true;
         }
         send(response, 200, { id: body.id, status: row.status, duplicate: true }); return true;
@@ -269,8 +276,8 @@ export function createStorageNodeTransfer({ pool, registry, users, authenticate,
         await client.query("BEGIN");
         await client.query(
           `INSERT INTO storage_objects(object_id,sender_id,recipient_id,reservation_id,sha256,total_bytes,chunk_count,status,expires_at)
-           VALUES($1,$2,$3,$4,$5,$6,$7,'uploading',NOW()+INTERVAL '7 days')`,
-          [body.id,userId,body.recipientId,placement.reservationId,digest,ciphertext.length,chunks.length]
+           VALUES($1,$2,$3,$4,$5,$6,$7,'uploading',to_timestamp($8 / 1000.0),to_timestamp($9 / 1000.0))`,
+          [body.id,userId,body.recipientId,placement.reservationId,digest,ciphertext.length,chunks.length,expiresAt,scheduledAt]
         );
         for (let i=0;i<chunks.length;i++) {
           const chunk=chunks[i], taskId=randomUUID();
@@ -291,13 +298,13 @@ export function createStorageNodeTransfer({ pool, registry, users, authenticate,
         await registry.releaseReservation(userId, placement.reservationId).catch(()=>{});
         throw error;
       } finally { client.release(); }
-      send(response, 202, { id: body.id, status: "uploading", chunks: chunks.length, placement: placement.allocations });
+      send(response, 202, { id: body.id, status: "uploading", chunks: chunks.length, scheduledAt, placement: placement.allocations });
       return true;
     }
 
     if (request.method === "GET" && path === "/v1/storage/mailbox") {
       const result = await pool.query(
-        "SELECT object_id AS id,sha256,total_bytes FROM storage_objects WHERE recipient_id=$1 AND status IN ('ready','downloading','downloaded') AND expires_at>NOW() ORDER BY created_at LIMIT 20",
+        "SELECT object_id AS id,sha256,total_bytes FROM storage_objects WHERE recipient_id=$1 AND status IN ('ready','downloading','downloaded') AND deliver_at<=NOW() AND expires_at>NOW() ORDER BY deliver_at,created_at LIMIT 20",
         [userId]
       );
       send(response, 200, { objects: result.rows.map(row => ({ id: row.id, sha256: row.sha256, bytes: Number(row.total_bytes) })) });
@@ -323,8 +330,9 @@ export function createStorageNodeTransfer({ pool, registry, users, authenticate,
     const objectMatch = /^\/v1\/storage\/objects\/([A-Za-z0-9_-]{16,128})$/.exec(path);
     if (request.method === "GET" && objectMatch) {
       const id=objectMatch[1];
-      const object=await pool.query("SELECT status,recipient_id FROM storage_objects WHERE object_id=$1", [id]);
+      const object=await pool.query("SELECT status,recipient_id,deliver_at FROM storage_objects WHERE object_id=$1", [id]);
       if (!object.rowCount || object.rows[0].recipient_id!==userId) { send(response,404,{error:"Not found"}); return true; }
+      if (new Date(object.rows[0].deliver_at).getTime() > now()) { send(response,202,{id,status:"scheduled",deliverAt:new Date(object.rows[0].deliver_at).getTime()}); return true; }
       if (object.rows[0].status === "ready") {
         const client = await pool.connect();
         try {
