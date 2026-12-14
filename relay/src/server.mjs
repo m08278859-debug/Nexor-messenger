@@ -106,7 +106,7 @@ function decodeBase64(value) {
 export function createRelayServer({ storage, pool, users, roles = new Map(), storageNodes = null, now = () => Date.now() }) {
   if (!storage || !pool || !users) throw new TypeError("storage, PostgreSQL pool, and user token map are required");
   const nodeRegistry = storageNodes ?? createStorageNodeRegistry({ pool, roles, now });
-  const nodeTransfer = createStorageNodeTransfer({ pool, registry: nodeRegistry, users, authenticate, readJson, send, now });
+  const nodeTransfer = createStorageNodeTransfer({ pool, registry: nodeRegistry, users, authenticate, readJson, send, allowRequest: (userId) => withinRateLimit(userId), now });
 
   async function migrate() {
     await pool.query(`
