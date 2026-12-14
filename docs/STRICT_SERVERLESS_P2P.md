@@ -45,6 +45,22 @@ No global discovery or cross-network connection is promised. Carrier NAT, firewa
 - Always-on background delivery after Android suspends or force-stops the app.
 - A decentralized DHT or community relay network in this strict mode.
 
-## Current implementation boundary
+## Current implementation status (first increment)
 
-The current app branch still contains hosted WSS signaling and HTTP Nexter ID directory dependencies. LAN discovery exists as a helper but is not yet connected to the P2P session. This document does not claim that serverless mode is implemented; it defines the acceptance criteria for the work.
+Implemented in this branch:
+
+- The chat flow no longer starts the Kademlia DHT node or polls DHT signaling records.
+- The chat flow does not publish SDP to a hosted signaling service; offer/answer JSON is exchanged manually.
+- Strict mode configures WebRTC with an empty ICE server list: no STUN or TURN.
+- Strict mode ignores relay and TURN settings when creating a chat session. The encrypted sender-side outbox remains the only pending-message store.
+- Existing DHT, relay, TURN, profile, contact, and history source files/settings are retained; they are not deleted.
+
+Still incomplete and not yet verified:
+
+- LAN NSD discovery is not yet connected to automatic SDP exchange.
+- No two-physical-device test has been completed in this change.
+- Same-Wi-Fi direct connection should be tested; cross-network connectivity is not promised and may fail because there are no STUN/TURN services.
+- Android background delivery and delivery while either phone is powered off are not supported.
+- The project still needs a successful Android build and review of all remaining UI paths to ensure no unrelated feature starts a network service.
+
+This is a first implementation increment, not a claim that the full serverless experience is complete.
