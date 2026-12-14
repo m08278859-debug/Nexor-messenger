@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
+import { createStorageNodeRegistry, normalizeStorageRole } from "./storage-node-registry.mjs";
 import { createB2ClientFromEnv, createB2Storage } from "./b2-storage.mjs";
 import { validateEnvelope, validateDeliveryWindow, DEFAULT_TTL_SECONDS, FREE_TIER_STORAGE_BYTES, MAX_ENVELOPE_BYTES } from "./queue-policy.mjs";
 import { Pool } from "pg";
@@ -25,9 +26,32 @@ function loadUsers(raw = process.env.NEXOR_RELAY_USERS_JSON ?? "") {
   return users;
 }
 
+function loadRoles(raw = process.env.NEXOR_RELAY_ROLES_JSON ?? "") {
+  if (!raw) return new Map();
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("NEXOR_RELAY_ROLES_JSON must map user IDs to ADMIN or MODERATOR");
+  }
+  const roles = new Map();
+  for (const [userId, roleValue] of Object.entries(parsed)) {
+    const role = normalizeStorageRole(roleValue);
+    if (!USER_PATTERN.test(userId) || !["ADMIN", "MODERATOR"].includes(role)) {
+      throw new Error("Invalid elevated relay role configuration");
+    }
+    roles.set(userId, role);
+  }
+  return roles;
+}
+
 function readBearer(request) {
   const header = request.headers.authorization ?? "";
   const match = /^Bearer ([A-Za-z0-9._~-]{32,512})$/.exec(header);
+  return match?.[1] ?? null;
+}
+
+function readNodeBearer(request) {
+  const header = request.headers.authorization ?? "";
+  const match = /^Node ([A-Za-z0-9._~-]{32,512})$/.exec(header);
   return match?.[1] ?? null;
 }
 
@@ -78,8 +102,9 @@ function decodeBase64(value) {
   return Buffer.from(value, "base64");
 }
 
-export function createRelayServer({ storage, pool, users, now = () => Date.now() }) {
+export function createRelayServer({ storage, pool, users, roles = new Map(), storageNodes = null, now = () => Date.now() }) {
   if (!storage || !pool || !users) throw new TypeError("storage, PostgreSQL pool, and user token map are required");
+  const nodeRegistry = storageNodes ?? createStorageNodeRegistry({ pool, roles, now });
 
   async function migrate() {
     await pool.query(`
@@ -100,6 +125,7 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
       CREATE INDEX IF NOT EXISTS relay_expiry_idx
         ON relay_envelopes(expires_at);
     `);
+    await nodeRegistry.migrate();
   }
 
   async function enqueue(senderId, body) {
@@ -250,9 +276,32 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
       if (request.method === "GET" && url.pathname === "/health") {
         return send(response, 200, { ok: true, service: "nexor-p2p-fallback" });
       }
+      if (request.method === "POST" && url.pathname === "/v1/storage/nodes/heartbeat") {
+        const nodeToken = readNodeBearer(request);
+        if (!nodeToken) return send(response, 401, { error: "Unauthorized node" });
+        const heartbeat = await nodeRegistry.heartbeat(nodeToken, await readJson(request));
+        return send(response, 200, { node: heartbeat });
+      }
+
       const userId = authenticate(request, users);
       if (!userId) return send(response, 401, { error: "Unauthorized" });
       if (!withinRateLimit(userId)) return send(response, 429, { error: "Rate limit exceeded" });
+
+      if (request.method === "POST" && url.pathname === "/v1/storage/nodes/register") {
+        const result = await nodeRegistry.register(userId, await readJson(request));
+        return send(response, 201, result);
+      }
+      if (request.method === "GET" && (url.pathname === "/v1/storage/stats" || url.pathname === "/v1/storage/nodes")) {
+        const role = normalizeStorageRole(roles.get(userId));
+        if (role !== "ADMIN" && role !== "MODERATOR") return send(response, 403, { error: "Moderator or administrator access required" });
+        if (url.pathname === "/v1/storage/stats") return send(response, 200, await nodeRegistry.stats());
+        return send(response, 200, { nodes: await nodeRegistry.listNodes() });
+      }
+      const revokeMatch = /^\/v1\/storage\/nodes\/([a-zA-Z0-9_-]{8,128})$/.exec(url.pathname);
+      if (request.method === "DELETE" && revokeMatch) {
+        const revoked = await nodeRegistry.revoke(userId, revokeMatch[1]);
+        return send(response, revoked ? 200 : 404, { revoked });
+      }
 
       if (request.method === "POST" && url.pathname === "/v1/envelopes") {
         const result = await enqueue(userId, await readJson(request));
@@ -303,7 +352,9 @@ if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
     bucket: process.env.B2_BUCKET
   });
   const users = loadUsers();
-  const app = createRelayServer({ storage, pool, users });
+  const roles = loadRoles();
+  const storageNodes = createStorageNodeRegistry({ pool, roles });
+  const app = createRelayServer({ storage, pool, users, roles, storageNodes });
   await app.migrate();
   const interval = setInterval(() => app.cleanupExpired().catch(() => {}), 60_000);
   app.server.listen(Number(process.env.PORT || 8080), process.env.HOST || "0.0.0.0");
