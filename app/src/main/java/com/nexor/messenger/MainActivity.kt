@@ -574,8 +574,8 @@ private fun HomeScreen(
                                 } catch (error: Exception) {
                                     moderatorError = error.message ?: "Не удалось создать пароль модератора."
                                 } finally {
-                                    candidate.fill('\\u0000')
-                                    confirmation.fill('\\u0000')
+                                    candidate.fill('\u0000')
+                                    confirmation.fill('\u0000')
                                 }
                             }
                         },
@@ -647,7 +647,7 @@ private fun HomeScreen(
                                     } catch (error: Exception) {
                                         moderatorError = error.message ?: "Не удалось войти."
                                     } finally {
-                                        candidate.fill('\\u0000')
+                                        candidate.fill('\u0000')
                                     }
                                 }
                             },
@@ -667,6 +667,7 @@ private fun HomeScreen(
                     adminPassword = ""
                     adminConfirmPassword = ""
                     if (adminUnlocked) adminStore.clearSession()
+                    adminUnlocked = false
                 },
                 title = { Text(if (adminUnlocked) "Панель администратора" else if (adminConfigured) "Вход владельца" else "Создание пароля владельца") },
                 text = {
@@ -744,7 +745,7 @@ private fun HomeScreen(
                 Text("Выбери объём свободного места, который ты готов предоставить мессенджеру. Это добровольно; участие можно отключить.")
                 OutlinedTextField(
                     value = contributionGb,
-                    onValueChange = { contributionGb = it.filter(Char::isDigit).take(4) },
+                    onValueChange = { contributionGb = it.filter { ch -> ch.isDigit() }.take(4) },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Объём, ГБ") },
                     singleLine = true,
