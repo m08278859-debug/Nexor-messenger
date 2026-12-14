@@ -42,7 +42,7 @@ Never put B2 credentials or bearer tokens in Android source, Git, screenshots, o
 
 - `src/storage-node-pool.mjs` contains a deterministic placement planner for explicitly opted-in nodes.
 - It accepts only explicitly opted-in online nodes with a fresh heartbeat (90-second lease). Ordinary users must advertise exactly 1 GiB; trusted admin/moderator records may advertise larger quotas without a fixed app-level maximum.
-- It returns no partial placement when total free capacity is insufficient; the caller must reserve all selected capacity transactionally before accepting an upload.
+- It returns no partial placement when total free capacity is insufficient; the caller must reserve all selected capacity transactionally before accepting an upload. The planner is not yet connected to a live registry or block transfer.
 - The planner prefers lower-utilization nodes, can split one ciphertext payload across multiple nodes, and refuses partial placement when total free capacity is insufficient. Unit tests cover exact ordinary-user quota, larger elevated quotas, stale/offline/opted-out nodes, and capacity exhaustion.
 - Android now stores the selected local contribution role and quota. Ordinary users are fixed at exactly 1 GiB. Admin/moderator panels can request a larger quota, but only up to the device's currently free space minus a 1 GiB safety reserve.
 - Quotas are ceilings, not preallocation: the app does not fill storage with random data. Real blocks consume space only when a future connected delivery flow places them on a node. Existing personal files are not scanned or shared.
