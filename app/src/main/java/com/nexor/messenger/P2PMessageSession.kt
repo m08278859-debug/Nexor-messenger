@@ -24,7 +24,7 @@ class P2PMessageSession(
     private val listener: Listener,
     fallbackRelayClient: FallbackRelayClient? = null,
     turnServerConfig: TurnServerConfig? = null,
-    private val strictServerless: Boolean = true
+    private val strictServerless: Boolean = false
 ) {
     interface Listener {
         fun onConnectionState(state: String)
