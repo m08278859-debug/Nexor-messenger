@@ -5,7 +5,7 @@
   "scripts": {
     "start": "node src/server.mjs",
     "test": "node --test",
-    "check": "node --check src/b2-storage.mjs && node --check src/p2p-first-fallback.mjs && node --check src/queue-policy.mjs && node --check src/server.mjs"
+    "check": "node --check src/b2-storage.mjs && node --check src/p2p-first-fallback.mjs && node --check src/queue-policy.mjs && node --check src/server.mjs && node --check src/admin-panel.mjs"
   },
   "engines": {
     "node": ">=20"
