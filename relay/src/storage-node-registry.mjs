@@ -70,7 +70,10 @@ export function createStorageNodeRegistry({ pool, roles = new Map(), now = () =>
        VALUES($1,$2,$3,$4,0,TRUE,$5,to_timestamp($6 / 1000.0),NOW())
        ON CONFLICT(node_id) DO UPDATE SET role=EXCLUDED.role,quota_bytes=EXCLUDED.quota_bytes,
          enabled=TRUE,node_token_hash=EXCLUDED.node_token_hash,last_heartbeat_at=EXCLUDED.last_heartbeat_at,updated_at=NOW()
-       WHERE storage_nodes.owner_id=EXCLUDED.owner_id AND storage_nodes.used_bytes <= EXCLUDED.quota_bytes
+       WHERE storage_nodes.owner_id=EXCLUDED.owner_id
+         AND storage_nodes.used_bytes + COALESCE((SELECT SUM(bytes) FROM storage_reservations
+           WHERE storage_reservations.node_id=storage_nodes.node_id AND status='reserved' AND expires_at > NOW()),0)
+           <= EXCLUDED.quota_bytes
        RETURNING node_id,role,quota_bytes,used_bytes,enabled,last_heartbeat_at`,
       [input.nodeId, ownerId, role, quotaBytes, tokenHash, now()]
     );
