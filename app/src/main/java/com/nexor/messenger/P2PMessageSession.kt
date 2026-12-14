@@ -266,7 +266,7 @@ class P2PMessageSession(
     @Synchronized
     private fun handleOlmPayload(encoded: String): String {
         val payload = JSONObject(encoded)
-        when (payload.getString("kind")) {
+        return when (payload.getString("kind")) {
             "session_init" -> {
                 require(payload.getString("senderId") == remoteUserId)
                 require(payload.getString("recipientId") == localUserId)
