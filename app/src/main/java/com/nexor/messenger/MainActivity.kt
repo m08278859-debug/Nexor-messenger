@@ -276,6 +276,7 @@ private fun HomeScreen(
     var fileTransferProgress by remember { mutableStateOf<String?>(null) }
     var audioCallStatus by remember { mutableStateOf("Аудиозвонок не активен.") }
     var audioPrepared by remember { mutableStateOf(false) }
+    var pendingAudioCall by remember { mutableStateOf(false) }
     var videoPrepared by remember { mutableStateOf(false) }
     var videoCameraEnabled by remember { mutableStateOf(true) }
     var remoteVideoReady by remember { mutableStateOf(false) }
@@ -479,11 +480,17 @@ private fun HomeScreen(
         val session = p2pSession
         if (granted && session != null) {
             audioPrepared = session.prepareAudioCall()
-            audioCallStatus = if (audioPrepared) "Микрофон готов. Теперь можно создать аудио-предложение." else "Не удалось подготовить микрофон."
+            if (audioPrepared && pendingAudioCall) {
+                val started = session.startAudioCall()
+                audioCallStatus = if (started) "Вызов отправлен через зашифрованную DHT-сигнализацию." else "Не удалось начать звонок."
+            } else {
+                audioCallStatus = if (audioPrepared) "Микрофон готов." else "Не удалось подготовить микрофон."
+            }
         } else {
             audioPrepared = false
             audioCallStatus = "Доступ к микрофону не предоставлен."
         }
+        pendingAudioCall = false
     }
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -1776,23 +1783,23 @@ private fun HomeScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (p2pCreating) "Создаю соединение…" else if (p2pSession == null) "Подключиться к выбранному контакту" else "Переподключить P2P") }
                 if (p2pSession != null) {
-                    OutlinedButton(
-                        onClick = {
-                            if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                audioPrepared = p2pSession?.prepareAudioCall() == true
-                                audioCallStatus = if (audioPrepared) "Микрофон готов." else "Не удалось подготовить микрофон."
-                            } else microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text(if (audioPrepared) "Микрофон подготовлен" else "Разрешить микрофон для аудиозвонка") }
                     Button(
                         onClick = {
-                            val started = p2pSession?.startAudioCall() == true
-                            audioCallStatus = if (started) "Создано новое SDP-предложение с аудио. Передай его собеседнику." else "Сначала подготовь микрофон."
+                            val session = p2pSession
+                            if (session == null) {
+                                audioCallStatus = "Сначала подключись к контакту."
+                            } else if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                pendingAudioCall = true
+                                microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                audioPrepared = session.prepareAudioCall()
+                                val started = audioPrepared && session.startAudioCall()
+                                audioCallStatus = if (started) "Вызов отправлен через зашифрованную DHT-сигнализацию." else "Не удалось подготовить микрофон или начать звонок."
+                            }
                         },
-                        enabled = audioPrepared && p2pStatus == "DATA_CHANNEL_OPEN",
+                        enabled = p2pStatus == "DATA_CHANNEL_OPEN",
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Начать аудиозвонок / создать offer") }
+                    ) { Text(if (audioPrepared) "Позвонить ещё раз" else "Позвонить") }
                     OutlinedButton(
                         onClick = {
                             val notified = p2pSession?.endAudioCall() == true
