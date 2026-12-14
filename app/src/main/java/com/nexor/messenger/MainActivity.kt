@@ -273,11 +273,6 @@ private fun HomeScreen(
     var fallbackRelayBaseUrl by remember { mutableStateOf(savedFallbackRelayConfig?.baseUrl.orEmpty()) }
     var fallbackRelayToken by remember { mutableStateOf(savedFallbackRelayConfig?.bearerToken.orEmpty()) }
     var fallbackRelayStatus by remember { mutableStateOf(if (savedFallbackRelayConfig != null) "Настройки сохранены в зашифрованном виде на этом устройстве." else "Резервная доставка не настроена.") }
-    var storagePoolStats by remember { mutableStateOf<StorageCoordinatorStats?>(null) }
-    var storagePoolNodes by remember { mutableStateOf<List<StorageCoordinatorNode>>(emptyList()) }
-    var storagePoolStatsStatus by remember { mutableStateOf("Статистика ещё не загружена.") }
-    var serverMetrics by remember { mutableStateOf<StorageServerMetrics?>(null) }
-    var serverMetricsStatus by remember { mutableStateOf("Мониторинг сервера ещё не загружен.") }
     val turnConfigStore = remember(appContext) { TurnServerConfigStore(appContext) }
     val savedTurnConfig = remember(appContext) { turnConfigStore.read() }
     var turnUrl by remember { mutableStateOf(savedTurnConfig?.url.orEmpty()) }
@@ -360,35 +355,6 @@ private fun HomeScreen(
         }
     }
     val coroutineScope = rememberCoroutineScope()
-    val refreshStoragePoolStats: () -> Unit = {
-        coroutineScope.launch {
-            try {
-                val config = withContext(Dispatchers.IO) { fallbackRelayConfigStore.read() }
-                    ?: throw IllegalStateException("Сначала настрой HTTPS-адрес координатора и токен аккаунта в настройках.")
-                val snapshot = withContext(Dispatchers.IO) {
-                    val client = StorageCoordinatorClient(config)
-                    client.fetchStats() to client.fetchNodes()
-                }
-                storagePoolStats = snapshot.first
-                storagePoolNodes = snapshot.second
-                storagePoolStatsStatus = "Данные координатора обновлены."
-            } catch (error: Exception) {
-                storagePoolStatsStatus = error.message ?: "Не удалось загрузить статистику."
-            }
-        }
-    }
-    val refreshServerMetrics: () -> Unit = {
-        coroutineScope.launch {
-            try {
-                val config = withContext(Dispatchers.IO) { fallbackRelayConfigStore.read() }
-                    ?: throw IllegalStateException("Сначала настрой HTTPS-адрес координатора и токен аккаунта в настройках.")
-                serverMetrics = withContext(Dispatchers.IO) { StorageCoordinatorClient(config).fetchServerMetrics() }
-                serverMetricsStatus = "Мониторинг обновлён."
-            } catch (error: Exception) {
-                serverMetricsStatus = error.message ?: "Не удалось загрузить мониторинг сервера."
-            }
-        }
-    }
     val applyStorageContribution: (Double, StorageContributorRole) -> Unit = { amount, role ->
         coroutineScope.launch {
             try {
@@ -1847,7 +1813,7 @@ private fun HomeScreen(
                 ) { Text("Сохранить TURN-настройки") }
                 Text(turnStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                 Spacer(Modifier.height(4.dp))
-                Text("Не вставляй сюда пароль администратора. Используй только отдельные временные TURN-учётные данные. Без размещённого TURN-сервера это поле само по себе соединение не улучшит.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Text("Используй здесь только отдельные временные TURN-учётные данные. Без размещённого TURN-сервера это поле само по себе соединение не улучшит.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
             }
         }
         Spacer(Modifier.height(16.dp))
