@@ -54,7 +54,7 @@ export function planStoragePlacement(nodes, requiredBytes, now = Date.now(), lea
   for (const node of eligible) {
     if (remaining === 0) break;
     const bytes = Math.min(remaining, node.availableBytes);
-    allocations.push({ nodeId: node.nodeId, bytes });
+    allocations.push({ nodeId: node.nodeId, role: node.role, bytes });
     remaining -= bytes;
   }
 
