@@ -291,6 +291,18 @@ export function createRelayServer({ storage, pool, users, roles = new Map(), sto
         const result = await nodeRegistry.register(userId, await readJson(request));
         return send(response, 201, result);
       }
+      if (request.method === "POST" && url.pathname === "/v1/storage/placements") {
+        const body = await readJson(request);
+        const placement = await nodeRegistry.reservePlacement(userId, body?.requiredBytes);
+        return placement
+          ? send(response, 201, placement)
+          : send(response, 507, { error: "Insufficient online community storage capacity" });
+      }
+      const placementMatch = /^\/v1\/storage\/placements\/([a-f0-9-]{36})$/.exec(url.pathname);
+      if (request.method === "DELETE" && placementMatch) {
+        const released = await nodeRegistry.releaseReservation(userId, placementMatch[1]);
+        return send(response, released ? 200 : 404, { released });
+      }
       if (request.method === "GET" && (url.pathname === "/v1/storage/stats" || url.pathname === "/v1/storage/nodes")) {
         const role = normalizeStorageRole(roles.get(userId));
         if (role !== "ADMIN" && role !== "MODERATOR") return send(response, 403, { error: "Moderator or administrator access required" });
