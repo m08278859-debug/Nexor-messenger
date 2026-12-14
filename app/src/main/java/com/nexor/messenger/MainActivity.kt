@@ -215,6 +215,7 @@ private fun HomeScreen(
     var adminUnlocked by remember { mutableStateOf(false) }
     var moderatorDialog by remember { mutableStateOf(false) }
     var moderatorSetupDialog by remember { mutableStateOf(false) }
+    var moderatorPasswordChange by remember { mutableStateOf(false) }
     var moderatorPassword by remember { mutableStateOf("") }
     var moderatorConfirmPassword by remember { mutableStateOf("") }
     var moderatorConfigured by remember { mutableStateOf(moderatorStore.isConfigured()) }
@@ -535,10 +536,10 @@ private fun HomeScreen(
                     moderatorPassword = ""
                     moderatorConfirmPassword = ""
                 },
-                title = { Text("Создать пароль модератора") },
+                title = { Text(if (moderatorPasswordChange) "Сменить пароль модератора" else "Создать пароль модератора") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Этот пароль отдельный от пароля администратора. Минимум 12 символов. Пароль проверяется локально на этом устройстве.")
+                        Text(if (moderatorPasswordChange) "Администратор меняет отдельный локальный пароль модератора. Старый пароль после сохранения перестанет подходить. Минимум 12 символов." else "Этот пароль отдельный от пароля администратора. Минимум 12 символов. Пароль проверяется локально на этом устройстве.")
                         OutlinedTextField(
                             value = moderatorPassword,
                             onValueChange = { moderatorPassword = it.take(256) },
@@ -571,9 +572,13 @@ private fun HomeScreen(
                                         adminStore.matchesConfiguredPassword(candidate.copyOf())
                                     }
                                     require(!matchesAdmin) { "Пароль модератора должен отличаться от пароля администратора." }
-                                    withContext(Dispatchers.IO) { moderatorStore.setup(candidate, confirmation) }
+                                    withContext(Dispatchers.IO) {
+                                        if (moderatorPasswordChange) moderatorStore.replace(candidate, confirmation)
+                                        else moderatorStore.setup(candidate, confirmation)
+                                    }
                                     moderatorConfigured = true
-                                    moderatorUnlocked = true
+                                    moderatorUnlocked = false
+                                    moderatorPasswordChange = false
                                     moderatorSetupDialog = false
                                     adminDialog = true
                                     moderatorError = ""
@@ -586,10 +591,10 @@ private fun HomeScreen(
                             }
                         },
                         enabled = moderatorPassword.length >= 12 && moderatorPassword == moderatorConfirmPassword
-                    ) { Text("Создать") }
+                    ) { Text(if (moderatorPasswordChange) "Сменить пароль" else "Создать") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { moderatorSetupDialog = false; adminDialog = true; moderatorPassword = ""; moderatorConfirmPassword = "" }) { Text("Отмена") }
+                    TextButton(onClick = { moderatorSetupDialog = false; moderatorPasswordChange = false; adminDialog = true; moderatorPassword = ""; moderatorConfirmPassword = "" }) { Text("Отмена") }
                 }
             )
         }
@@ -700,12 +705,12 @@ private fun HomeScreen(
                                     moderatorPassword = ""
                                     moderatorConfirmPassword = ""
                                     moderatorError = ""
+                                    moderatorPasswordChange = moderatorConfigured
                                     adminDialog = false
                                     moderatorSetupDialog = true
                                 },
-                                enabled = !moderatorConfigured,
                                 modifier = Modifier.fillMaxWidth()
-                            ) { Text(if (moderatorConfigured) "Пароль модератора настроен" else "Создать пароль модератора") }
+                            ) { Text(if (moderatorConfigured) "Сменить пароль модератора" else "Создать пароль модератора") }
                             Spacer(Modifier.height(8.dp))
                             Text("Состояние памяти: " + if (contributionEnabled) "$contributionGb ГБ заявлено, узел пока не подключён" else "пожертвований с этого устройства нет")
                             Text("ID узла: " + contributionNodeId.ifBlank { "ещё не создан" }, fontSize = 11.sp)
