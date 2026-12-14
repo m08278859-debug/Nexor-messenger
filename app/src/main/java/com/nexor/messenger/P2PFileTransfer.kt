@@ -36,6 +36,7 @@ object P2PFileTransferProtocol {
         transferId: String = UUID.randomUUID().toString()
     ): Manifest {
         require(fileSize in 1..MAX_FILE_BYTES) { "Файл должен быть не больше 500 МБ." }
+        require(transferId.matches(Regex("[a-f0-9-]{36}"))) { "Некорректный ID передачи." }
         require(sha256.matches(Regex("[a-f0-9]{64}"))) { "Некорректная SHA-256 сумма." }
         val chunks = ((fileSize + CHUNK_BYTES - 1) / CHUNK_BYTES).toInt()
         return Manifest(
@@ -220,10 +221,6 @@ class P2PFileTransferReceiver(private val directory: File) {
     }
 
     private fun File.appendBytes(bytes: ByteArray) {
-        outputStream().use { output ->
-            // The part file is append-only; copy its existing bytes to a temporary
-            // stream is avoided by using RandomAccessFile below.
-        }
         java.io.RandomAccessFile(this, "rw").use { file ->
             file.seek(file.length())
             file.write(bytes)
