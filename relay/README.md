@@ -24,7 +24,7 @@ Requires Node 20+, PostgreSQL, a private B2 bucket, and TLS at the hosting edge:
 - `B2_S3_ENDPOINT`, `B2_REGION`, `B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET`
 - Optional `NEXOR_RELAY_MAX_BYTES` (cannot exceed 10 GiB), `PORT`, `HOST`, `PGSSLMODE`.
 
-Never put B2 credentials or bearer tokens in Android source, Git, screenshots, or chat. The service must be served over HTTPS. The relay is not deployed by this repository change.
+Never put B2 credentials or bearer tokens in Android source, Git, screenshots, or chat. The service must be served over HTTPS. A Dockerfile is included for deployment to a host with Node 20+, PostgreSQL connectivity, and outbound B2 access. The relay is not deployed by this repository change.
 
 ## Important integration/release gaps
 - Android now has an optional HTTPS client and encrypted settings for the relay. It queues an Olm frame only when direct WebRTC send rejects it, and polls the mailbox only while the direct data channel is unavailable. The initial Olm handshake still requires P2P.
