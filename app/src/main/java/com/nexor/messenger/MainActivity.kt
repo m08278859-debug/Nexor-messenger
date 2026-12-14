@@ -576,7 +576,7 @@ private fun HomeScreen(
                 },
                 enabled = !nodeRunning,
                 modifier = Modifier.fillMaxWidth()
-            ) { Text(if (contributionEnabled) "Перезапустить узел · 1 ГиБ" else "Отдать гигабайт и запустить узел") }
+            ) { Text(if (contributionEnabled) "Перезапустить узел · $contributionGb ГиБ" else "Отдать гигабайт и запустить узел") }
             if (contributionStatus.isNotBlank()) Text(contributionStatus, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
             Spacer(Modifier.height(8.dp))
             Text("Если не хочешь предоставлять память, не запускай узел — доступ к чатам останется закрыт. Ты можешь удалить приложение или профиль, чтобы прекратить участие.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
@@ -732,6 +732,8 @@ private fun HomeScreen(
                                             StorageNodeService.stop(appContext)
                                             val state = withContext(Dispatchers.IO) { contributionStore.disable() }
                                             contributionEnabled = state.enabled
+                                            contributionRole = state.role
+                                            contributionGb = state.gigabytes.toString()
                                             nodeRunning = false
                                             nodeRuntimeMessage = "Узел остановлен модератором."
                                             contributionStatus = "Пожертвование отключено на этом устройстве."
