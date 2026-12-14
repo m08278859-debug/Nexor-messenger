@@ -830,26 +830,16 @@ private fun HomeScreen(
         Spacer(Modifier.height(12.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Обязательный узел хранения Nexor", fontWeight = FontWeight.SemiBold)
-                Text("Для доступа к чатам требуется активный узел с квотой не менее 1 ГБ. По умолчанию — 1,5 ГБ. Хранятся только блоки внутри закрытой папки приложения; личные файлы не сканируются. Отключение узла блокирует доступ к чатам.")
-                OutlinedTextField(
-                    value = contributionGb,
-                    onValueChange = { contributionGb = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(6) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Объём, ГБ") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                )
-                Text("Свободно сейчас: примерно ${"%.1f".format(java.util.Locale.US, contributionStore.availableGiB())} ГБ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Text("Узел хранения Nexor", fontWeight = FontWeight.SemiBold)
+                Text("Обычный пользователь выделяет ровно 1 ГиБ — это максимум в текущей версии. Администратор или модератор может добровольно выбрать больший объём в своей панели. Nexor хранит только зашифрованные блоки сообщений, если получатель не в сети; после подтверждённой доставки временная копия удаляется. Личные файлы не читаются.")
+                Text("Текущая квота: ${contributionGb} ГБ", fontWeight = FontWeight.SemiBold)
+                Text("Свободно: примерно ${"%.1f".format(java.util.Locale.US, contributionStore.availableGiB())} ГБ · безопасно выделить сверх резерва: ${"%.1f".format(java.util.Locale.US, contributionStore.maxSafeContributionGiB())} ГБ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
                 Button(
-                    onClick = {
-                        val amount = contributionGb.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
-                        if (amount == null || amount <= 0.0) {
-                            contributionStatus = "Укажи положительное количество гигабайтов."
-                        } else {
-                            coroutineScope.launch {
-                                try {
-                                    if (nodeRunning) {
+                    onClick = { applyStorageContribution(1.0, StorageContributorRole.USER) },
+                    enabled = !nodeRunning,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Выделить ровно 1 ГиБ (обычный пользователь)") }
+                if (nodeRunning) {
                                         StorageNodeService.stop(appContext)
                                         delay(300)
                                     }
