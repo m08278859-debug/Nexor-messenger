@@ -531,6 +531,7 @@ private fun HomeScreen(
             AlertDialog(
                 onDismissRequest = {
                     moderatorSetupDialog = false
+                    adminDialog = true
                     moderatorPassword = ""
                     moderatorConfirmPassword = ""
                 },
@@ -574,6 +575,7 @@ private fun HomeScreen(
                                     moderatorConfigured = true
                                     moderatorUnlocked = true
                                     moderatorSetupDialog = false
+                                    adminDialog = true
                                     moderatorError = ""
                                 } catch (error: Exception) {
                                     moderatorError = error.message ?: "Не удалось создать пароль модератора."
@@ -587,7 +589,7 @@ private fun HomeScreen(
                     ) { Text("Создать") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { moderatorSetupDialog = false; moderatorPassword = ""; moderatorConfirmPassword = "" }) { Text("Отмена") }
+                    TextButton(onClick = { moderatorSetupDialog = false; adminDialog = true; moderatorPassword = ""; moderatorConfirmPassword = "" }) { Text("Отмена") }
                 }
             )
         }
@@ -698,6 +700,7 @@ private fun HomeScreen(
                                     moderatorPassword = ""
                                     moderatorConfirmPassword = ""
                                     moderatorError = ""
+                                    adminDialog = false
                                     moderatorSetupDialog = true
                                 },
                                 enabled = !moderatorConfigured,
