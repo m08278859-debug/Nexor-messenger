@@ -151,6 +151,39 @@ internal class StorageNodeServer(
         }
     }
 
+    /** Store a coordinator-assigned opaque ciphertext block inside app-private storage. */
+    fun storeChunk(id: String, bytes: ByteArray) {
+        require(id.matches(CHUNK_ID) && bytes.isNotEmpty() && bytes.size <= MAX_CHUNK_BYTES)
+        require(sha256(bytes) == id) { "Ciphertext block hash mismatch" }
+        synchronized(directory) {
+            val target = File(directory, id)
+            val oldSize = if (target.isFile) target.length() else 0L
+            if (usedBytes() - oldSize + bytes.size > quotaBytes ||
+                directory.usableSpace < (bytes.size - oldSize).coerceAtLeast(0L)) {
+                throw IllegalStateException("Storage node quota exceeded")
+            }
+            val temp = File(directory, ".$id.tmp")
+            FileOutputStream(temp).use { it.write(bytes); it.fd.sync() }
+            if (target.exists()) target.delete()
+            check(temp.renameTo(target)) { "Could not commit encrypted storage block" }
+        }
+    }
+
+    /** Return a verified block to the coordinator; the coordinator never receives plaintext. */
+    fun readChunk(id: String): ByteArray? {
+        require(id.matches(CHUNK_ID))
+        val target = File(directory, id)
+        if (!target.isFile) return null
+        val bytes = target.readBytes()
+        if (sha256(bytes) != id) throw IllegalStateException("Stored ciphertext block failed integrity check")
+        return bytes
+    }
+
+    fun deleteChunk(id: String): Boolean {
+        require(id.matches(CHUNK_ID))
+        return synchronized(directory) { File(directory, id).delete() }
+    }
+
     fun storageUsedBytes(): Long = usedBytes()
 
     private fun usedBytes(): Long = directory.listFiles()
@@ -217,7 +250,7 @@ internal class StorageNodeServer(
     companion object {
         const val DEFAULT_PORT = 39147
         private const val MAX_HEADER_BYTES = 8 * 1024
-        private const val MAX_CHUNK_BYTES = 1024L * 1024L
+        private const val MAX_CHUNK_BYTES = 1024 * 1024
         private val CHUNK_ID = Regex("[a-f0-9]{64}")
     }
 }
