@@ -1213,7 +1213,7 @@ private fun HomeScreen(
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_TEXT, inviteText)
                             }
-                            appContext.startActivity(Intent.createChooser(shareIntent, "Отправить приглашение в Nexor"))
+                            appContext.startActivity(Intent.createChooser(shareIntent, "Отправить приглашение в Nexor").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
                     },
                     enabled = contactIdInput.length in 6..32,
