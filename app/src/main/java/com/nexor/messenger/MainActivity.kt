@@ -960,7 +960,17 @@ private fun HomeScreen(
                                                     }
                                                 }
                                                 override fun onConnectionState(state: String) {
-                                                    mainHandler.post { p2pStatus = state }
+                                                    mainHandler.post {
+                                                        p2pStatus = state
+                                                        if (state == "REMOTE_VIDEO_TRACK_READY") {
+                                                            remoteVideoReady = true
+                                                            videoCallStatus = "Видеопоток собеседника подключён."
+                                                        }
+                                                        if (state == "VIDEO_STOPPED") {
+                                                            videoPrepared = false
+                                                            remoteVideoReady = false
+                                                        }
+                                                    }
                                                 }
                                                 override fun onMessageReceived(message: ReceivedMessage) {
                                                     mainHandler.post {
