@@ -57,8 +57,8 @@ class ModeratorCredentialStore(context: Context) {
                 .commit()) { "Не удалось обновить пароль модератора." }
             unlocked = false
         } finally {
-            password.fill('\\u0000')
-            confirmation.fill('\\u0000')
+            password.fill('\u0000')
+            confirmation.fill('\u0000')
         }
     }
 
