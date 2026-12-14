@@ -343,6 +343,39 @@ private fun HomeScreen(
         }
     }
     val coroutineScope = rememberCoroutineScope()
+    val applyStorageContribution: (Double, StorageContributorRole) -> Unit = { amount, role ->
+        coroutineScope.launch {
+            try {
+                require(amount.isFinite() && amount >= 1.0) { "Минимальный объём — 1 ГБ." }
+                require(amount <= contributionStore.maxSafeContributionGiB()) {
+                    "Оставь не менее 1 ГБ свободным для работы телефона."
+                }
+                if (nodeRunning) {
+                    StorageNodeService.stop(appContext)
+                    delay(300)
+                }
+                val state = withContext(Dispatchers.IO) { contributionStore.enable(amount, role) }
+                contributionEnabled = state.enabled
+                contributionGb = state.gigabytes.toString()
+                contributionNodeId = state.nodeId.orEmpty()
+                StorageNodeService.start(appContext)
+                var runtime = withContext(Dispatchers.IO) { nodeRuntimeStore.read() }
+                repeat(12) {
+                    if (runtime.running || runtime.message.startsWith("Не удалось")) return@repeat
+                    delay(300)
+                    runtime = withContext(Dispatchers.IO) { nodeRuntimeStore.read() }
+                }
+                nodeRunning = runtime.running
+                nodeEndpoint = runtime.endpoint
+                nodeRuntimeMessage = runtime.message
+                contributionStatus = if (runtime.running) {
+                    "Узел запущен с квотой ${state.gigabytes} ГБ."
+                } else runtime.message.ifBlank { "Не удалось подтвердить запуск узла." }
+            } catch (error: Exception) {
+                contributionStatus = error.message ?: "Не удалось обновить квоту узла."
+            }
+        }
+    }
     LaunchedEffect(Unit) {
         trustedContacts = withContext(Dispatchers.IO) { trustedContactStore.listAll() }
     }
