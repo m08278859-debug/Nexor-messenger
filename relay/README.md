@@ -37,3 +37,10 @@ Never put B2 credentials or bearer tokens in Android source, Git, screenshots, o
 - A WebRTC send that succeeds locally but never receives a recipient receipt is not yet automatically copied to fallback; a durable no-ack timeout/replay design remains required.
 - End-to-end tests on two Android devices, provider outage tests, TLS deployment checks, and external security review remain required.
 - If the relay is full or unavailable, the sender's existing encrypted local outbox remains authoritative. Never mark a message delivered merely because it was queued.
+
+## Community storage node placement (planner stage)
+
+- `src/storage-node-pool.mjs` contains a deterministic placement planner for explicitly opted-in nodes.
+- It accepts only online nodes with a fresh heartbeat (90-second lease), validates a 1–5 GiB quota per node, prefers lower-utilization nodes, and can split one ciphertext payload across multiple nodes when required.
+- It returns no partial placement when total free capacity is insufficient; the caller must reserve all selected capacity transactionally before accepting an upload.
+- This planner is covered by unit tests. It is not yet connected to PostgreSQL node registration, Android heartbeat/task polling, or the message-delivery path. Therefore it does not yet create a live community storage network.
