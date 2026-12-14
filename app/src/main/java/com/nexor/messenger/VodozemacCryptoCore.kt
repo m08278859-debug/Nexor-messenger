@@ -3,11 +3,12 @@ package com.nexor.messenger
 import org.json.JSONObject
 
 /**
- * Kotlin facade for the experimental vodozemac JNI module.
+ * Kotlin facade for the vodozemac JNI module used by P2PMessageSession.
  *
- * Not yet connected to P2PMessageSession or the chat UI. The active message
- * transport remains on the existing HPKE prototype until contact-key exchange,
- * replay handling, and two-device migration are completed and tested.
+ * The active P2P chat path establishes an Olm session from the manually
+ * fingerprint-verified contact bundle, then encrypts/authenticates chat frames
+ * with the Olm ratchet. The separate HPKE envelope classes remain legacy
+ * components and are not accepted by the active P2P transport.
  */
 class VodozemacCryptoCore(context: android.content.Context) {
     private companion object {
