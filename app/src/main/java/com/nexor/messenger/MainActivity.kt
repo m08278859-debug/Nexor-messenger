@@ -687,6 +687,26 @@ private fun HomeScreen(
                             Text("Ограниченные права модератора. Нет доступа к настройкам владельца и управлению паролями.")
                             Text("Состояние пожертвования: " + if (contributionEnabled) "$contributionGb ГБ заявлено" else "выключено")
                             Text(if (nodeRunning) "Локальный узел хранения активен." else "Локальный узел хранения сейчас остановлен.")
+                            Text("Модератор может добровольно выделить больше 1 ГиБ. Доступный предел рассчитывается по свободной памяти; Nexor оставляет минимум 1 ГиБ свободным телефону.")
+                            OutlinedTextField(
+                                value = contributionGb,
+                                onValueChange = { contributionGb = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(10) },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Квота узла, ГиБ") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                            )
+                            Button(
+                                onClick = {
+                                    val amount = contributionGb.replace(',', '.').toDoubleOrNull()
+                                    if (amount == null || !amount.isFinite() || amount < 1.0) {
+                                        moderatorError = "Укажи не меньше 1 ГиБ."
+                                    } else applyStorageContribution(amount, StorageContributorRole.MODERATOR)
+                                },
+                                enabled = contributionGb.replace(',', '.').toDoubleOrNull()?.let { it.isFinite() && it >= 1.0 && it <= contributionStore.maxSafeContributionGiB() } == true,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Сохранить квоту модератора и запустить узел") }
+                            Text("Важно: пароль модератора сейчас проверяется локально на этом телефоне. Глобальная серверная проверка ролей ещё не подключена.")
                             OutlinedButton(
                                 onClick = {
                                     coroutineScope.launch {
@@ -789,8 +809,27 @@ private fun HomeScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text(if (moderatorConfigured) "Сменить пароль модератора" else "Создать пароль модератора") }
                             Spacer(Modifier.height(8.dp))
-                            Text("Состояние памяти: " + if (contributionEnabled) "$contributionGb ГБ заявлено, узел пока не подключён" else "пожертвований с этого устройства нет")
+                            Text("Состояние памяти: " + if (contributionEnabled) "$contributionGb ГиБ выделено" else "узел не включён")
                             Text("ID узла: " + contributionNodeId.ifBlank { "ещё не создан" }, fontSize = 11.sp)
+                            Text("Администратор может добровольно выбрать любой объём от 1 ГиБ в пределах свободного места. Приложение оставляет минимум 1 ГиБ свободным телефону.")
+                            OutlinedTextField(
+                                value = contributionGb,
+                                onValueChange = { contributionGb = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(10) },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Квота узла администратора, ГиБ") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                            )
+                            Button(
+                                onClick = {
+                                    val amount = contributionGb.replace(',', '.').toDoubleOrNull()
+                                    if (amount == null || !amount.isFinite() || amount < 1.0) {
+                                        adminError = "Укажи не меньше 1 ГиБ."
+                                    } else applyStorageContribution(amount, StorageContributorRole.ADMIN)
+                                },
+                                enabled = contributionGb.replace(',', '.').toDoubleOrNull()?.let { it.isFinite() && it >= 1.0 && it <= contributionStore.maxSafeContributionGiB() } == true,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Сохранить квоту администратора и запустить узел") }
                             Text("Администратор управляет только настройками этого устройства. Для глобального управления аккаунтами нужен развёрнутый сервер авторизации.")
                         }
                         if (adminError.isNotBlank()) Text(adminError, color = MaterialTheme.colorScheme.error)
