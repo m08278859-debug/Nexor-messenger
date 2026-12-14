@@ -171,7 +171,8 @@ export function createStorageNodeRegistry({ pool, roles = new Map(), now = () =>
         COUNT(*) FILTER (WHERE enabled AND last_heartbeat_at >= to_timestamp($1 / 1000.0) - INTERVAL '90 seconds')::bigint AS online_nodes,
         COUNT(*) FILTER (WHERE NOT enabled OR last_heartbeat_at IS NULL OR last_heartbeat_at < to_timestamp($1 / 1000.0) - INTERVAL '90 seconds')::bigint AS offline_nodes,
         COALESCE(SUM(quota_bytes),0)::bigint AS total_quota_bytes,
-        COALESCE(SUM(used_bytes),0)::bigint AS used_bytes
+        COALESCE(SUM(used_bytes),0)::bigint AS used_bytes,
+        (SELECT COALESCE(SUM(bytes),0)::bigint FROM storage_reservations WHERE status='reserved' AND expires_at > NOW()) AS reserved_bytes
        FROM storage_nodes`,
       [now()]
     );
@@ -181,7 +182,8 @@ export function createStorageNodeRegistry({ pool, roles = new Map(), now = () =>
       onlineNodes: Number(row.online_nodes),
       offlineNodes: Number(row.offline_nodes),
       totalQuotaBytes: Number(row.total_quota_bytes),
-      usedBytes: Number(row.used_bytes)
+      usedBytes: Number(row.used_bytes),
+      reservedBytes: Number(row.reserved_bytes)
     };
   }
 
