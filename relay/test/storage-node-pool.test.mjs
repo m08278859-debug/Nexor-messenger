@@ -107,9 +107,13 @@ test("simulates sender delivery through unrelated nodes, split storage, recipien
   }
   assert.equal(offset, ciphertext.length);
 
-  // The recipient is offline while the encrypted blocks reside on two other phones.
+  // The recipient is offline while encrypted blocks remain on two unrelated phones.
   let recipientOnline = false;
   assert.equal(recipientOnline, false);
+  assert.equal([...physicalStores.values()].reduce((total, store) => total + store.size, 0), 2);
+
+  recipientOnline = true;
+  assert.equal(recipientOnline, true);
   const retrievedParts = [];
   for (const allocation of plan.allocations) {
     const stored = [...physicalStores.get(allocation.nodeId).values()][0];
@@ -117,9 +121,6 @@ test("simulates sender delivery through unrelated nodes, split storage, recipien
   }
   const reassembled = Buffer.concat(retrievedParts);
   assert.equal(createHash("sha256").update(reassembled).digest("hex"), expectedHash);
-
-  recipientOnline = true;
-  assert.equal(recipientOnline, true);
   // Only after recipient persistence acknowledgement are temporary replicas deleted.
   const recipientPersisted = true;
   if (recipientPersisted) {
