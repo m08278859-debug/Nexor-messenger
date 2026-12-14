@@ -1,7 +1,15 @@
 package com.nexor.messenger
 
 import android.content.Context
+import android.content.Context.AUDIO_SERVICE
+import android.media.AudioManager
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import android.Manifest
 import org.json.JSONObject
+import org.webrtc.AudioSource
+import org.webrtc.AudioTrack
+import org.webrtc.RtpSender
 import org.webrtc.DataChannel
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
@@ -45,6 +53,12 @@ class WebRtcP2PTransport(
     @Volatile private var closed = false
     @Volatile private var localDescriptionType: String? = null
     @Volatile private var localDescriptionPublished = false
+    private var audioSource: AudioSource? = null
+    private var localAudioTrack: AudioTrack? = null
+    private var audioSender: RtpSender? = null
+    private val audioManager = appContext.getSystemService(AUDIO_SERVICE) as AudioManager
+    private var previousAudioMode: Int? = null
+    private var previousSpeakerphone: Boolean? = null
 
     init {
         val factory = sharedFactory(appContext)
@@ -82,7 +96,10 @@ class WebRtcP2PTransport(
             override fun onRemoveStream(stream: org.webrtc.MediaStream) = Unit
             override fun onDataChannel(channel: DataChannel) { attachDataChannel(channel) }
             override fun onRenegotiationNeeded() = Unit
-            override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<org.webrtc.MediaStream>) = Unit
+            override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<org.webrtc.MediaStream>) {
+                (receiver.track() as? AudioTrack)?.setEnabled(true)
+                listener.onStateChanged("REMOTE_AUDIO_TRACK_READY")
+            }
         }) ?: throw IllegalStateException("Could not create WebRTC peer connection")
 
         listener.onStateChanged("DECENTRALIZED_SIGNALING_REQUIRED")
@@ -93,6 +110,51 @@ class WebRtcP2PTransport(
             attachDataChannel(channel)
             createOffer()
         }
+    }
+
+    /** Prepare microphone capture after runtime permission has been granted. */
+    fun prepareAudioCall(): Boolean {
+        if (closed) return false
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
+        if (localAudioTrack != null) {
+            localAudioTrack?.setEnabled(true)
+            return true
+        }
+        return try {
+            val source = sharedFactory(appContext).createAudioSource(MediaConstraints())
+            val track = sharedFactory(appContext).createAudioTrack("nexor-audio-" + System.currentTimeMillis(), source)
+            track.setEnabled(true)
+            val sender = peerConnection?.addTrack(track, listOf("nexor-audio"))
+                ?: throw IllegalStateException("Не удалось добавить аудиодорожку WebRTC.")
+            previousAudioMode = audioManager.mode
+            previousSpeakerphone = audioManager.isSpeakerphoneOn
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            audioManager.isSpeakerphoneOn = true
+            audioSource = source
+            localAudioTrack = track
+            audioSender = sender
+            listener.onStateChanged("AUDIO_READY")
+            true
+        } catch (error: Exception) {
+            listener.onStateChanged("AUDIO_PREPARE_FAILED: " + (error.message ?: "ошибка"))
+            false
+        }
+    }
+
+    /** Create a fresh SDP offer containing the microphone track. */
+    fun startAudioCall(): Boolean {
+        if (closed || localAudioTrack == null) return false
+        createOffer()
+        listener.onStateChanged("AUDIO_OFFER_CREATED")
+        return true
+    }
+
+    /** Stop local microphone capture without closing the chat data channel. */
+    fun endAudioCall() {
+        localAudioTrack?.setEnabled(false)
+        audioManager.mode = previousAudioMode ?: AudioManager.MODE_NORMAL
+        audioManager.isSpeakerphoneOn = previousSpeakerphone ?: false
+        listener.onStateChanged("AUDIO_STOPPED")
     }
 
     /** Apply an offer/answer JSON copied directly between the two devices. */
@@ -135,6 +197,11 @@ class WebRtcP2PTransport(
         dataChannel?.unregisterObserver()
         dataChannel?.close()
         dataChannel?.dispose()
+        localAudioTrack?.setEnabled(false)
+        localAudioTrack?.dispose()
+        audioSource?.dispose()
+        audioManager.mode = previousAudioMode ?: AudioManager.MODE_NORMAL
+        audioManager.isSpeakerphoneOn = previousSpeakerphone ?: false
         peerConnection?.close()
         peerConnection?.dispose()
         listener.onStateChanged("CLOSED")
