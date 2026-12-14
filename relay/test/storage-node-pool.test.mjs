@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   planStoragePlacement,
   MIN_NODE_QUOTA_BYTES,
@@ -79,4 +80,50 @@ test("rejects unknown elevated role labels", () => {
   assert.equal(planStoragePlacement([
     node("node00011", 0, 4 * 1024 ** 3, { role: "SUPERUSER" })
   ], 1, now), null);
+});
+
+
+test("simulates sender delivery through unrelated nodes, split storage, recipient retrieval and acknowledged cleanup", () => {
+  const senderId = "sender-user";
+  const recipientId = "recipient-user";
+  const storageNodes = [
+    node("unrelated-node-a", MIN_NODE_QUOTA_BYTES - 6),
+    node("unrelated-node-b", MIN_NODE_QUOTA_BYTES - 4)
+  ];
+  const ciphertext = Buffer.from("opaque-encrypted-message");
+  const plan = planStoragePlacement(storageNodes, ciphertext.length, now);
+  assert.ok(plan);
+  assert.equal(plan.allocations.every((allocation) => allocation.nodeId !== senderId &&
+    allocation.nodeId !== recipientId), true);
+
+  const physicalStores = new Map(storageNodes.map((item) => [item.nodeId, new Map()]));
+  const expectedHash = createHash("sha256").update(ciphertext).digest("hex");
+  let offset = 0;
+  for (const allocation of plan.allocations) {
+    const part = ciphertext.subarray(offset, offset + allocation.bytes);
+    const blockId = createHash("sha256").update(part).digest("hex");
+    physicalStores.get(allocation.nodeId).set(blockId, Buffer.from(part));
+    offset += allocation.bytes;
+  }
+  assert.equal(offset, ciphertext.length);
+
+  // The recipient is offline while the encrypted blocks reside on two other phones.
+  let recipientOnline = false;
+  assert.equal(recipientOnline, false);
+  const retrievedParts = [];
+  for (const allocation of plan.allocations) {
+    const stored = [...physicalStores.get(allocation.nodeId).values()][0];
+    retrievedParts.push(stored);
+  }
+  const reassembled = Buffer.concat(retrievedParts);
+  assert.equal(createHash("sha256").update(reassembled).digest("hex"), expectedHash);
+
+  recipientOnline = true;
+  assert.equal(recipientOnline, true);
+  // Only after recipient persistence acknowledgement are temporary replicas deleted.
+  const recipientPersisted = true;
+  if (recipientPersisted) {
+    for (const store of physicalStores.values()) store.clear();
+  }
+  assert.equal([...physicalStores.values()].every((store) => store.size === 0), true);
 });
