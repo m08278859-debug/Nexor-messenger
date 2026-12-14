@@ -872,43 +872,12 @@ private fun HomeScreen(
                 Text("Узел хранения Nexor", fontWeight = FontWeight.SemiBold)
                 Text("Обычный пользователь выделяет ровно 1 ГиБ — это максимум в текущей версии. Администратор или модератор может добровольно выбрать больший объём в своей панели. Nexor хранит только зашифрованные блоки сообщений, если получатель не в сети; после подтверждённой доставки временная копия удаляется. Личные файлы не читаются.")
                 Text("Текущая квота: ${contributionGb} ГБ", fontWeight = FontWeight.SemiBold)
-                Text("Свободно: примерно ${"%.1f".format(java.util.Locale.US, contributionStore.availableGiB())} ГБ · безопасно выделить сверх резерва: ${"%.1f".format(java.util.Locale.US, contributionStore.maxSafeContributionGiB())} ГБ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Text("Свободно: примерно ${"%.1f".format(java.util.Locale.US, contributionStore.availableGiB())} ГБ · безопасно выделить: ${"%.1f".format(java.util.Locale.US, contributionStore.maxSafeContributionGiB())} ГБ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
                 Button(
                     onClick = { applyStorageContribution(1.0, StorageContributorRole.USER) },
                     enabled = !nodeRunning,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Выделить ровно 1 ГиБ (обычный пользователь)") }
-                if (nodeRunning) {
-                                        StorageNodeService.stop(appContext)
-                                        delay(300)
-                                    }
-                                    val state = withContext(Dispatchers.IO) { contributionStore.enable(amount) }
-                                    contributionEnabled = state.enabled
-                                    contributionGb = state.gigabytes.toString()
-                                    contributionNodeId = state.nodeId.orEmpty()
-                                    StorageNodeService.start(appContext)
-                                    var runtime = withContext(Dispatchers.IO) { nodeRuntimeStore.read() }
-                                    repeat(10) {
-                                        if (runtime.running || runtime.message.startsWith("Не удалось")) return@repeat
-                                        delay(300)
-                                        runtime = withContext(Dispatchers.IO) { nodeRuntimeStore.read() }
-                                    }
-                                    nodeRunning = runtime.running
-                                    nodeEndpoint = runtime.endpoint
-                                    nodeRuntimeMessage = runtime.message
-                                    if (runtime.running) {
-                                        nodeKey = withContext(Dispatchers.IO) { nodeSecretStore.getOrCreateToken() }
-                                    }
-                                    contributionStatus = if (runtime.running) "Сервер Nexor создан и запущен на этом устройстве."
-                                        else runtime.message.ifBlank { "Служба запускается. Проверь уведомление Nexor." }
-                                } catch (error: Exception) {
-                                    contributionStatus = error.message ?: "Не удалось сохранить пожертвование."
-                                }
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text(if (contributionEnabled) "Перезапустить сервер / изменить объём" else "Создать сервер") }
                 if (nodeRunning) {
                     Text("СЕРВЕР АКТИВЕН", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                     Text("Адрес локальной сети: " + nodeEndpoint, fontSize = 12.sp)
@@ -967,7 +936,7 @@ private fun HomeScreen(
                 ) { Text("Отозвать пожертвование") }
                 Text(contributionStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                 if (contributionNodeId.isNotBlank()) Text("ID узла: $contributionNodeId", fontSize = 10.sp)
-                Text("Сервер принимает до 1 МБ за один блок и хранит блоки в закрытой папке приложения. Подключение доступно только устройствам в той же локальной сети; глобальный координатор, доступ через интернет, автоматическое распределение и репликация ещё не подключены. Используй только объём, который готов предоставить.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Text("Сервер принимает до 1 МБ за один блок и хранит блоки в закрытой папке приложения. Сейчас подключение доступно только устройствам в той же локальной сети; глобальный координатор, автоматическое распределение и передача между телефонами ещё не подключены.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
             }
         }
         Spacer(Modifier.height(20.dp))
