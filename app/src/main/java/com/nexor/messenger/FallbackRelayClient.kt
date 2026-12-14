@@ -48,11 +48,12 @@ class FallbackRelayClient(baseUrl: String, private val bearerToken: String) {
 
     fun fetchMailbox(): List<FallbackRelayEnvelope> {
         val response = execute(Request.Builder().url("$root/v1/mailbox").get().build())
-        response.use {
+        return response.use {
             if (!it.isSuccessful) throw IllegalStateException("Не удалось получить резервную очередь (HTTP ${it.code}).")
             val json = JSONObject(it.body?.string().orEmpty())
-            val array = json.optJSONArray("envelopes") ?: return emptyList()
-            return (0 until array.length()).mapNotNull { index ->
+            val array = json.optJSONArray("envelopes")
+            if (array == null) emptyList()
+            else (0 until array.length()).mapNotNull { index ->
                 val item = array.optJSONObject(index) ?: return@mapNotNull null
                 val id = item.optString("id")
                 val ciphertext = item.optString("ciphertextBase64")
