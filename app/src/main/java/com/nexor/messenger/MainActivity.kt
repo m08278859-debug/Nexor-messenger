@@ -355,6 +355,19 @@ private fun HomeScreen(
             audioCallStatus = "Доступ к микрофону не предоставлен."
         }
     }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val session = p2pSession
+        if (granted && session != null) {
+            videoPrepared = session.prepareVideoCall()
+            videoCameraEnabled = videoPrepared
+            videoCallStatus = if (videoPrepared) "Камера готова. Подготовь микрофон и создай видео-предложение." else "Не удалось подготовить камеру."
+        } else {
+            videoPrepared = false
+            videoCallStatus = "Доступ к камере не предоставлен."
+        }
+    }
     val attachmentPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
