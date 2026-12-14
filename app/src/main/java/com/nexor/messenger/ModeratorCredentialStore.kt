@@ -39,6 +39,29 @@ class ModeratorCredentialStore(context: Context) {
         }
     }
 
+
+    /** Replaces the moderator password after the administrator has unlocked the owner panel. */
+    @Synchronized
+    fun replace(password: CharArray, confirmation: CharArray) {
+        try {
+            require(isConfigured()) { "Пароль модератора ещё не создан." }
+            require(password.size >= MIN_PASSWORD_LENGTH) {
+                "Пароль модератора должен содержать не менее 12 символов."
+            }
+            require(password.contentEquals(confirmation)) { "Пароли модератора не совпадают." }
+            val salt = ByteArray(SALT_BYTES).also(SecureRandom()::nextBytes)
+            val hash = derive(password, salt)
+            check(prefs.edit()
+                .putString(SALT_KEY, Base64.encodeToString(salt, Base64.NO_WRAP))
+                .putString(HASH_KEY, Base64.encodeToString(hash, Base64.NO_WRAP))
+                .commit()) { "Не удалось обновить пароль модератора." }
+            unlocked = false
+        } finally {
+            password.fill('\\u0000')
+            confirmation.fill('\\u0000')
+        }
+    }
+
     @Synchronized
     fun login(password: CharArray): Boolean {
         try {
