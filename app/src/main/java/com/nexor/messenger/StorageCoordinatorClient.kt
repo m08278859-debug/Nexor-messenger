@@ -13,7 +13,8 @@ data class StorageCoordinatorStats(
     val onlineNodes: Long,
     val offlineNodes: Long,
     val totalQuotaBytes: Long,
-    val usedBytes: Long
+    val usedBytes: Long,
+    val reservedBytes: Long
 )
 
 /** HTTPS-only client for registering this phone in the shared storage pool. */
@@ -70,7 +71,8 @@ internal class StorageCoordinatorClient(config: FallbackRelayConfig) {
                 onlineNodes = json.optLong("onlineNodes"),
                 offlineNodes = json.optLong("offlineNodes"),
                 totalQuotaBytes = json.optLong("totalQuotaBytes"),
-                usedBytes = json.optLong("usedBytes")
+                usedBytes = json.optLong("usedBytes"),
+                reservedBytes = json.optLong("reservedBytes")
             )
         }
     }
