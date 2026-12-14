@@ -770,7 +770,7 @@ private fun HomeScreen(
                                 enabled = contributionGb.replace(',', '.').toDoubleOrNull()?.let { it.isFinite() && it >= 1.0 && it <= contributionStore.maxSafeContributionGiB() } == true,
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("Сохранить квоту модератора и запустить узел") }
-                            Text("Важно: пароль модератора сейчас проверяется локально на этом телефоне. Глобальная серверная проверка ролей ещё не подключена.")
+                            Text("Пароль открывает панель только на этом телефоне. Повышенную квоту координатор разрешит лишь если этот Nexor ID заранее назначен MODERATOR в серверной конфигурации.")
                             OutlinedButton(
                                 onClick = {
                                     coroutineScope.launch {
@@ -905,7 +905,7 @@ private fun HomeScreen(
                                 enabled = contributionGb.replace(',', '.').toDoubleOrNull()?.let { it.isFinite() && it >= 1.0 && it <= contributionStore.maxSafeContributionGiB() } == true,
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("Сохранить квоту администратора и запустить узел") }
-                            Text("Администратор управляет только настройками этого устройства. Для глобального управления аккаунтами нужен развёрнутый сервер авторизации.")
+                            Text("Локальный пароль открывает панель только на этом устройстве. Для повышенной квоты и доступа к общей статистике координатор должен распознавать этот Nexor ID как ADMIN в серверной конфигурации.")
                         }
                         if (adminError.isNotBlank()) Text(adminError, color = MaterialTheme.colorScheme.error)
                     }
