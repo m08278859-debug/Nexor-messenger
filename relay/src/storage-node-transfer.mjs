@@ -310,16 +310,22 @@ export function createStorageNodeTransfer({ pool, registry, users, authenticate,
       const object=await pool.query("SELECT status,recipient_id FROM storage_objects WHERE object_id=$1", [id]);
       if (!object.rowCount || object.rows[0].recipient_id!==userId) { send(response,404,{error:"Not found"}); return true; }
       if (object.rows[0].status === "ready") {
-        await pool.query("BEGIN");
-        await pool.query("UPDATE storage_objects SET status='downloading' WHERE object_id=$1 AND status='ready'",[id]);
-        await pool.query(
-          `INSERT INTO storage_node_tasks(task_id,node_id,object_id,chunk_index,operation,status)
-           SELECT gen_random_uuid()::text,c.node_id,c.object_id,c.chunk_index,'get','queued'
-           FROM storage_chunks c WHERE c.object_id=$1 AND c.status='stored'
-           ON CONFLICT(object_id,chunk_index,operation) DO NOTHING`,[id]
-        );
-        await pool.query("UPDATE storage_chunks SET status='queued' WHERE object_id=$1 AND status='stored'",[id]);
-        await pool.query("COMMIT");
+        const client = await pool.connect();
+        try {
+          await client.query("BEGIN");
+          await client.query("UPDATE storage_objects SET status='downloading' WHERE object_id=$1 AND status='ready'",[id]);
+          await client.query(
+            `INSERT INTO storage_node_tasks(task_id,node_id,object_id,chunk_index,operation,status)
+             SELECT gen_random_uuid()::text,c.node_id,c.object_id,c.chunk_index,'get','queued'
+             FROM storage_chunks c WHERE c.object_id=$1 AND c.status='stored'
+             ON CONFLICT(object_id,chunk_index,operation) DO NOTHING`,[id]
+          );
+          await client.query("UPDATE storage_chunks SET status='queued' WHERE object_id=$1 AND status='stored'",[id]);
+          await client.query("COMMIT");
+        } catch (error) {
+          await client.query("ROLLBACK").catch(()=>{});
+          throw error;
+        } finally { client.release(); }
       }
       const refreshed=await pool.query("SELECT status FROM storage_objects WHERE object_id=$1",[id]);
       send(response,202,{id,status:refreshed.rows[0].status});
