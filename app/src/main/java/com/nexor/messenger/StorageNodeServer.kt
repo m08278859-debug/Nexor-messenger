@@ -12,6 +12,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Authenticated HTTP storage endpoint for opaque, already-encrypted chunks.
@@ -27,6 +28,7 @@ internal class StorageNodeServer(
     private val directory = File(context.applicationContext.filesDir, "nexor_storage_node/chunks")
     private val server = ServerSocket()
     private val workers = Executors.newFixedThreadPool(4)
+    private val seenNonces = ConcurrentHashMap<String, Long>()
     @Volatile private var closed = false
 
     fun start() {
@@ -68,7 +70,23 @@ internal class StorageNodeServer(
                     respond(client, 200, "OK", JSONObject().put("status", "online").toString())
                     return
                 }
-                if (headers["authorization"] != "Bearer " + bearerToken) {
+                val body = if (request[0] == "PUT") {
+                    val length = headers["content-length"]?.toLongOrNull()
+                    if (length == null || length !in 1..MAX_CHUNK_BYTES) {
+                        respond(client, 413, "Payload Too Large", """{"error":"invalid_chunk_size"}""")
+                        return
+                    }
+                    readBody(input, length.toInt())
+                } else ByteArray(0)
+                val timestamp = headers["x-nexor-timestamp"].orEmpty()
+                val nonce = headers["x-nexor-nonce"].orEmpty()
+                val signature = headers["x-nexor-signature"].orEmpty()
+                val authenticated = StorageNodeRequestAuth.verify(
+                    bearerToken, timestamp, nonce, request[0], path, body, signature
+                )
+                val now = System.currentTimeMillis()
+                seenNonces.entries.removeIf { now - it.value > 120_000L }
+                if (!authenticated || seenNonces.putIfAbsent(nonce, now) != null) {
                     respond(client, 401, "Unauthorized", """{"error":"unauthorized"}""")
                     return
                 }
@@ -90,15 +108,12 @@ internal class StorageNodeServer(
                 val target = File(directory, id)
                 when (request[0]) {
                     "PUT" -> {
-                        val length = headers["content-length"]?.toLongOrNull()
-                        if (length == null || length !in 1..MAX_CHUNK_BYTES) {
-                            respond(client, 413, "Payload Too Large", """{"error":"invalid_chunk_size"}""")
-                            return
-                        }
-                        val bytes = readBody(input, length.toInt())
+                        val length = body.size.toLong()
+                        val bytes = body
                         synchronized(directory) {
                             val oldSize = if (target.isFile) target.length() else 0L
-                            if (usedBytes() - oldSize + length > quotaBytes) {
+                            if (usedBytes() - oldSize + length > quotaBytes ||
+                                directory.usableSpace < (length - oldSize).coerceAtLeast(0L)) {
                                 respond(client, 507, "Insufficient Storage", """{"error":"quota_exceeded"}""")
                                 return
                             }
