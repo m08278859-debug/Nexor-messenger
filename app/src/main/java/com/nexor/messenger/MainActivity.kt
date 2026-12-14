@@ -231,7 +231,7 @@ private fun HomeScreen(
     var nodeRunning by remember { mutableStateOf(initialNodeRuntime.running) }
     var nodeEndpoint by remember { mutableStateOf(initialNodeRuntime.endpoint) }
     var nodeRuntimeMessage by remember { mutableStateOf(initialNodeRuntime.message) }
-    var contributionGb by remember { mutableStateOf(if (savedContribution.gigabytes > 0.0) savedContribution.gigabytes.toString() else "1.5") }
+    var contributionGb by remember { mutableStateOf(if (savedContribution.gigabytes > 0.0) savedContribution.gigabytes.toString() else "1.0") }
     var contributionEnabled by remember { mutableStateOf(savedContribution.enabled) }
     var contributionNodeId by remember { mutableStateOf(savedContribution.nodeId.orEmpty()) }
     var contributionStatus by remember { mutableStateOf(
@@ -541,58 +541,24 @@ private fun HomeScreen(
             Spacer(Modifier.height(16.dp))
             Text("Пожалуйста, выделите 1 ГБ памяти для улучшения серверов Nexor. Это обязательное условие доступа к чатам.", fontSize = 23.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
-            Text("После подтверждения приложение запустит ваш узел хранения. Сейчас можно выделить от 1 до 5 ГБ. Отдельные повышенные лимиты для ролей администратора и модератора ещё не подключены. Это лимит только для зашифрованных блоков в закрытой папке Nexor: фотографии, загрузки и другие личные файлы не читаются. Место заранее не резервируется.")
+            Text("После подтверждения Nexor выделит под узел ровно 1 ГиБ. Это верхний предел обычного пользователя в этой версии. Память будет заполняться только реальными зашифрованными блоками сообщений, когда получатель не в сети, а не случайными файлами. Когда получатель подключится и подтвердит сохранение сообщения, временная копия удалится. Личные фотографии и загрузки не читаются. Приложение оставляет минимум 1 ГиБ свободным для работы телефона.")
             Spacer(Modifier.height(10.dp))
-            Text("Важно: текущий узел доступен только в локальной сети. Общая сеть узлов и передача хранилища между пользователями ещё не подключены. Пока эта часть не готова, телефонный узел не делает память доступной всем пользователям Nexor.", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            Text("Важно: общий координатор и автоматическая передача блоков между телефонами ещё не подключены. Поэтому сейчас узел не может автоматически хранить сообщения для всех пользователей Nexor.", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
             Spacer(Modifier.height(16.dp))
             Text("Свободно на устройстве: ${"%.2f".format(java.util.Locale.US, contributionStore.availableGiB())} ГБ", fontSize = 13.sp)
-            OutlinedTextField(
-                value = contributionGb,
-                onValueChange = { contributionGb = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(6) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Выделить, ГБ (от 1 до 5)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-            )
+            Text("Ваш вклад: ровно 1 ГиБ (больше в этой версии выбрать нельзя).", fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(12.dp))
             Button(
                 onClick = {
-                    val amount = contributionGb.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
-                    if (amount == null || amount !in 1.0..5.0) {
-                        contributionStatus = "Можно выделить от 1 до 5 ГБ."
-                    } else if (amount > contributionStore.availableGiB()) {
-                        contributionStatus = "Недостаточно свободного места. Выбери не меньше 1 ГБ и не больше доступного объёма."
+                    if (contributionStore.maxSafeContributionGiB() < 1.0) {
+                        contributionStatus = "Недостаточно свободного места. Nexor оставляет минимум 1 ГиБ свободным для телефона."
                     } else {
-                        coroutineScope.launch {
-                            try {
-                                if (nodeRunning) {
-                                    StorageNodeService.stop(appContext)
-                                    delay(300)
-                                }
-                                val state = withContext(Dispatchers.IO) { contributionStore.enable(amount) }
-                                contributionEnabled = state.enabled
-                                contributionGb = state.gigabytes.toString()
-                                contributionNodeId = state.nodeId.orEmpty()
-                                StorageNodeService.start(appContext)
-                                var runtime = withContext(Dispatchers.IO) { nodeRuntimeStore.read() }
-                                repeat(15) {
-                                    if (runtime.running || runtime.message.startsWith("Не удалось")) return@repeat
-                                    delay(300)
-                                    runtime = withContext(Dispatchers.IO) { nodeRuntimeStore.read() }
-                                }
-                                nodeRunning = runtime.running
-                                nodeEndpoint = runtime.endpoint
-                                nodeRuntimeMessage = runtime.message
-                                contributionStatus = if (runtime.running) "Узел хранения запущен." else runtime.message.ifBlank { "Не удалось подтвердить запуск узла." }
-                            } catch (error: Exception) {
-                                contributionStatus = error.message ?: "Не удалось запустить узел хранения."
-                            }
-                        }
+                        applyStorageContribution(1.0, StorageContributorRole.USER)
                     }
                 },
                 enabled = !nodeRunning,
                 modifier = Modifier.fillMaxWidth()
-            ) { Text(if (contributionEnabled) "Запустить мой узел" else "Отдать гигабайт и запустить узел") }
+            ) { Text(if (contributionEnabled) "Перезапустить узел · 1 ГиБ" else "Отдать гигабайт и запустить узел") }
             if (contributionStatus.isNotBlank()) Text(contributionStatus, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
             Spacer(Modifier.height(8.dp))
             Text("Если не хочешь предоставлять память, не запускай узел — доступ к чатам останется закрыт. Ты можешь удалить приложение или профиль, чтобы прекратить участие.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
