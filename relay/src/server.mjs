@@ -3,6 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createB2ClientFromEnv, createB2Storage } from "./b2-storage.mjs";
 import { validateEnvelope, DEFAULT_TTL_SECONDS, FREE_TIER_STORAGE_BYTES, MAX_ENVELOPE_BYTES } from "./queue-policy.mjs";
 import { Pool } from "pg";
+import { ADMIN_PANEL_HTML } from "./admin-panel.mjs";
 
 const MAX_BODY_BYTES = MAX_ENVELOPE_BYTES * 4 / 3 + 64 * 1024;
 const MAX_BATCH = 20;
@@ -23,6 +24,15 @@ function loadUsers(raw = process.env.NEXOR_RELAY_USERS_JSON ?? "") {
     users.set(createHash("sha256").update(token).digest("hex"), userId);
   }
   return users;
+}
+
+function isAdminRequest(request) {
+  const expected = process.env.NEXOR_ADMIN_TOKEN ?? "";
+  const supplied = readBearer(request);
+  if (Buffer.byteLength(expected) < 32 || !supplied) return false;
+  const a = createHash("sha256").update(supplied).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
 }
 
 function readBearer(request) {
@@ -242,6 +252,22 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
       const url = new URL(request.url ?? "/", "http://localhost");
       if (request.method === "GET" && url.pathname === "/health") {
         return send(response, 200, { ok: true, service: "nexor-p2p-fallback" });
+      }
+      if (url.pathname === "/admin" && request.method === "GET") {
+        if (Buffer.byteLength(process.env.NEXOR_ADMIN_TOKEN ?? "") < 32) return send(response, 503, { error: "Admin panel is not configured" });
+        response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'", "x-content-type-options": "nosniff" });
+        return response.end(ADMIN_PANEL_HTML);
+      }
+      if (url.pathname.startsWith("/admin/api/")) {
+        if (!isAdminRequest(request)) return send(response, 401, { error: "Unauthorized" });
+        if (request.method === "GET" && url.pathname === "/admin/api/stats") {
+          const result = await pool.query("SELECT COUNT(*)::int AS queued_messages, COALESCE(SUM(size_bytes),0)::bigint AS used_bytes FROM relay_envelopes WHERE status='ready' AND expires_at>NOW()");
+          const usedBytes = Number(result.rows[0].used_bytes);
+          const limitBytes = Math.min(FREE_TIER_STORAGE_BYTES, Number(process.env.NEXOR_RELAY_MAX_BYTES || FREE_TIER_STORAGE_BYTES));
+          return send(response, 200, { provisionedUsers: new Set(users.values()).size, queuedMessages: Number(result.rows[0].queued_messages), usedBytes, limitBytes, freeBytes: Math.max(0, limitBytes-usedBytes), usagePercent: limitBytes>0 ? Math.min(100,usedBytes/limitBytes*100) : 0, generatedAt: now() });
+        }
+        if (request.method === "POST" && url.pathname === "/admin/api/cleanup") return send(response, 200, { deleted: await cleanupExpired() });
+        return send(response, 404, { error: "Not found" });
       }
       const userId = authenticate(request, users);
       if (!userId) return send(response, 401, { error: "Unauthorized" });

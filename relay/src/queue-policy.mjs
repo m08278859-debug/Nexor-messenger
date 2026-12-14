@@ -1,4 +1,4 @@
-export const FREE_TIER_STORAGE_BYTES = 10 * 1024 * 1024 * 1024;
+export const FREE_TIER_STORAGE_BYTES = 1536 * 1024 * 1024; // 1.5 GiB (1536 MiB) shared queue quota
 export const MAX_ENVELOPE_BYTES = 25 * 1024 * 1024;
 export const DEFAULT_TTL_SECONDS = 7 * 24 * 60 * 60;
 
