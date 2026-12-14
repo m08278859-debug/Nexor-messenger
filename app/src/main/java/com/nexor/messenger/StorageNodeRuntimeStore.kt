@@ -25,14 +25,16 @@ internal class StorageNodeRuntimeStore(context: Context) {
         prefs.edit().putBoolean(RUNNING, running).putInt(PORT, port).putString(MESSAGE, message).apply()
     }
 
-    private fun localAddress(): String = try {
-        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return ""
-        interfaces.toList()
-            .filter { it.isUp && !it.isLoopback }
-            .flatMap { it.inetAddresses.toList() }
-            .filter { it is java.net.Inet4Address && it.isSiteLocalAddress && !it.isLoopbackAddress }
-            .firstOrNull()?.hostAddress.orEmpty()
-    } catch (_: Exception) { "" }
+    private fun localAddress(): String {
+        return try {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return ""
+            interfaces.toList()
+                .filter { it.isUp && !it.isLoopback }
+                .flatMap { it.inetAddresses.toList() }
+                .filter { it is java.net.Inet4Address && it.isSiteLocalAddress && !it.isLoopbackAddress }
+                .firstOrNull()?.hostAddress.orEmpty()
+        } catch (_: Exception) { "" }
+    }
 
     private companion object {
         const val PREFS = "nexor_storage_node_runtime"
