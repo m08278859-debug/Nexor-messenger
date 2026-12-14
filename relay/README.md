@@ -23,6 +23,7 @@ P2P remains the normal delivery path. The relay is a separate, optional mailbox 
 Requires Node 20+, PostgreSQL, a private B2 bucket, and TLS at the hosting edge:
 - `DATABASE_URL`
 - `NEXOR_RELAY_USERS_JSON`: JSON object mapping provisioned Nexor user IDs to individual random bearer tokens (minimum 32 bytes). Do not commit this value.
+- Optional `NEXOR_RELAY_ROLES_JSON`: JSON object mapping trusted user IDs to `ADMIN` or `MODERATOR`. Users omitted from this map are ordinary `USER` accounts. Never accept role claims from Android clients.
 - `B2_S3_ENDPOINT`, `B2_REGION`, `B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET`
 - Optional `NEXOR_RELAY_MAX_BYTES` (cannot exceed 10 GiB), `PORT`, `HOST`, `PGSSLMODE`.
 
@@ -37,6 +38,14 @@ Never put B2 credentials or bearer tokens in Android source, Git, screenshots, o
 - A WebRTC send that succeeds locally but never receives a recipient receipt is not yet automatically copied to fallback; a durable no-ack timeout/replay design remains required.
 - End-to-end tests on two Android devices, provider outage tests, TLS deployment checks, and external security review remain required.
 - If the relay is full or unavailable, the sender's existing encrypted local outbox remains authoritative. Never mark a message delivered merely because it was queued.
+
+## Community storage node registry and placement (coordinator foundation)
+
+- `POST /v1/storage/nodes/register` (authenticated account) registers a device node using `{ "nodeId", "quotaBytes" }`. The server assigns the role from `NEXOR_RELAY_ROLES_JSON`, enforces exactly 1 GiB for ordinary users, and returns a node-only bearer token once. Store that token in Android Keystore; never log it.
+- `POST /v1/storage/nodes/heartbeat` uses `Authorization: Node <nodeToken>` and `{ "nodeId", "usedBytes", "enabled" }`. The coordinator rejects unknown node tokens and usage above quota.
+- `GET /v1/storage/stats` and `GET /v1/storage/nodes` require a trusted moderator/admin account token. Stats include total, online (90-second heartbeat lease), offline, allocated and used bytes. Node listing omits account IDs and tokens.
+- `DELETE /v1/storage/nodes/{nodeId}` disables a node owned by the authenticated account.
+- Registration, heartbeat and statistics are persisted in PostgreSQL. The coordinator APIs are now present, but Android registration/heartbeat polling and authenticated global chunk transfer still need wiring before any device appears as a real pool node.
 
 ## Community storage node placement (planner stage)
 
