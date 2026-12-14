@@ -108,19 +108,9 @@ class StorageNodeService : Service() {
 
     private fun stopNode() {
         coordinatorJob?.cancel()
-        val contribution = StorageContributionStore(applicationContext).read()
-        val token = coordinatorTokenStore.read()
-        val config = FallbackRelayConfigStore(applicationContext).read()
-        if (contribution.nodeId != null && token != null && config != null) {
-            serviceScope.launch {
-                runCatching {
-                    StorageCoordinatorClient(config).heartbeat(contribution.nodeId, token, nodeServer?.storageUsedBytes() ?: 0L, enabled = false)
-                }
-            }
-        }
         nodeServer?.close()
         nodeServer = null
-        runtime.set(false, message = "Узел остановлен. Новые подключения не принимаются.")
+        runtime.set(false, message = "Узел остановлен. Координатор отметит его офлайн после окончания срока сигнала.")
     }
 
     override fun onDestroy() {
