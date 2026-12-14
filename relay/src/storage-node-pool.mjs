@@ -1,11 +1,11 @@
 export const MIN_NODE_QUOTA_BYTES = 1 * 1024 * 1024 * 1024;
-export const MAX_NODE_QUOTA_BYTES = 5 * 1024 * 1024 * 1024;
+export const MAX_NODE_QUOTA_BYTES = Number.MAX_SAFE_INTEGER;
 export const DEFAULT_NODE_LEASE_MS = 90_000;
 
 /**
  * Plans placement across explicitly opted-in Nexor storage nodes.
  * Nodes are eligible only while their heartbeat lease is fresh and their
- * advertised quota is between 1 and 5 GiB. This function is pure: callers
+ * ordinary users advertise exactly 1 GiB; admins/moderators may advertise more.\n * Elevated roles must come from trusted coordinator records, not client-supplied claims. This function is pure: callers
  * must persist reservations transactionally before accepting an upload.
  */
 export function planStoragePlacement(nodes, requiredBytes, now = Date.now(), leaseMs = DEFAULT_NODE_LEASE_MS) {
@@ -20,7 +20,11 @@ export function planStoragePlacement(nodes, requiredBytes, now = Date.now(), lea
   const eligible = nodes.flatMap((node) => {
     if (!node || typeof node.nodeId !== "string" || node.nodeId.length < 8 ||
         node.enabled !== true || node.status !== "online") return [];
+    const role = String(node.role ?? "USER").toUpperCase();
+    if (!["USER", "MODERATOR", "ADMIN"].includes(role)) return [];
     const quotaBytes = Number(node.quotaBytes);
+    if (role === "USER" && quotaBytes !== MIN_NODE_QUOTA_BYTES) return [];
+    if ((role === "MODERATOR" || role === "ADMIN") && quotaBytes < MIN_NODE_QUOTA_BYTES) return [];
     const usedBytes = Number(node.usedBytes);
     const heartbeatAt = Number(node.heartbeatAt);
     if (!Number.isSafeInteger(quotaBytes) || quotaBytes < MIN_NODE_QUOTA_BYTES ||
@@ -30,6 +34,7 @@ export function planStoragePlacement(nodes, requiredBytes, now = Date.now(), lea
     const availableBytes = quotaBytes - usedBytes;
     return availableBytes > 0 ? [{
       nodeId: node.nodeId,
+      role,
       quotaBytes,
       usedBytes,
       availableBytes,
