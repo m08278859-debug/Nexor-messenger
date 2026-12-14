@@ -289,6 +289,8 @@ private fun HomeScreen(
     var storagePoolStats by remember { mutableStateOf<StorageCoordinatorStats?>(null) }
     var storagePoolNodes by remember { mutableStateOf<List<StorageCoordinatorNode>>(emptyList()) }
     var storagePoolStatsStatus by remember { mutableStateOf("Статистика ещё не загружена.") }
+    var serverMetrics by remember { mutableStateOf<StorageServerMetrics?>(null) }
+    var serverMetricsStatus by remember { mutableStateOf("Мониторинг сервера ещё не загружен.") }
     val turnConfigStore = remember(appContext) { TurnServerConfigStore(appContext) }
     val savedTurnConfig = remember(appContext) { turnConfigStore.read() }
     var turnUrl by remember { mutableStateOf(savedTurnConfig?.url.orEmpty()) }
@@ -362,6 +364,18 @@ private fun HomeScreen(
                 storagePoolStatsStatus = "Данные координатора обновлены."
             } catch (error: Exception) {
                 storagePoolStatsStatus = error.message ?: "Не удалось загрузить статистику."
+            }
+        }
+    }
+    val refreshServerMetrics: () -> Unit = {
+        coroutineScope.launch {
+            try {
+                val config = withContext(Dispatchers.IO) { fallbackRelayConfigStore.read() }
+                    ?: throw IllegalStateException("Сначала настрой HTTPS-адрес координатора и токен аккаунта в настройках.")
+                serverMetrics = withContext(Dispatchers.IO) { StorageCoordinatorClient(config).fetchServerMetrics() }
+                serverMetricsStatus = "Мониторинг обновлён."
+            } catch (error: Exception) {
+                serverMetricsStatus = error.message ?: "Не удалось загрузить мониторинг сервера."
             }
         }
     }
@@ -889,6 +903,23 @@ private fun HomeScreen(
                             Text("ID узла: " + contributionNodeId.ifBlank { "ещё не создан" }, fontSize = 11.sp)
                             Text("Общий пул серверов Nexor", fontWeight = FontWeight.SemiBold)
                             Button(onClick = refreshStoragePoolStats, modifier = Modifier.fillMaxWidth()) { Text("Обновить статистику серверов") }
+                            Spacer(Modifier.height(10.dp))
+                            Text("Мониторинг сервера", fontWeight = FontWeight.SemiBold)
+                            Button(onClick = refreshServerMetrics, modifier = Modifier.fillMaxWidth()) { Text("Обновить нагрузку сервера") }
+                            serverMetrics?.let { metrics ->
+                                fun gib(bytes: Long): String = "%.2f".format(java.util.Locale.US, bytes / (1024.0 * 1024.0 * 1024.0))
+                                fun mib(bytes: Long): String = "%.1f".format(java.util.Locale.US, bytes / (1024.0 * 1024.0))
+                                Text("Работает: ${metrics.uptimeSeconds / 3600} ч ${(metrics.uptimeSeconds % 3600) / 60} мин")
+                                Text("CPU процесса: ${metrics.processCpuPercent}% · ядер хоста: ${metrics.hostCpuCores}")
+                                Text("Память процесса: RSS ${mib(metrics.processRssBytes)} МиБ · Heap ${mib(metrics.heapUsedBytes)} / ${mib(metrics.heapTotalBytes)} МиБ")
+                                Text("Память сервера: занято ${gib(metrics.hostTotalMemoryBytes - metrics.hostFreeMemoryBytes)} / ${gib(metrics.hostTotalMemoryBytes)} ГиБ · свободно ${gib(metrics.hostFreeMemoryBytes)} ГиБ")
+                                Text("Средняя нагрузка ОС: ${metrics.hostLoadAverage.joinToString(" · ") { value -> "%.2f".format(java.util.Locale.US, value) }}")
+                                Text("PostgreSQL: соединения всего ${metrics.databaseTotalConnections ?: "н/д"}, свободно ${metrics.databaseIdleConnections ?: "н/д"}, ожидание ${metrics.databaseWaitingRequests ?: "н/д"}")
+                                Text("HTTP: запросов ${metrics.requests} · входящие данные ${mib(metrics.requestBytes)} МиБ · исходящие ${mib(metrics.responseBytes)} МиБ")
+                                Text("Ошибок сервера 5xx: ${metrics.serverErrors5xx}")
+                                Text("Снимок: ${metrics.sampledAt}", fontSize = 10.sp)
+                            }
+                            Text(serverMetricsStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                             storagePoolStats?.let { stats ->
                                 Text("Всего зарегистрировано: ${stats.totalNodes}")
                                 Text("Онлайн: ${stats.onlineNodes} · Офлайн: ${stats.offlineNodes}")
