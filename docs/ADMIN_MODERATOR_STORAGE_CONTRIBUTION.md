@@ -1,22 +1,35 @@
-# Admin, moderator and storage contribution prototype
+# Admin, moderator and phone storage node prototype
 
 ## Included in the Android branch
 
-- The owner panel keeps its existing separate local password gate.
+- The owner panel keeps its separate local password gate.
 - A separate moderator password store uses its own salt, PBKDF2-HMAC-SHA256 hash and 210,000 iterations. The moderator password must differ from the configured owner password.
-- The owner panel can create or rotate the separate moderator password after owner-panel authentication. The moderator panel has fewer local controls and can pause the contribution preference on the current device.
-- A profile card lets the user voluntarily choose a storage amount in whole GiB, save a device-local contribution preference, view a locally generated node identifier, update the amount, or revoke the preference.
-- The chosen amount is checked against currently available app-private filesystem space. The app does not allocate or fill that space.
+- The owner panel can create or rotate the separate moderator password after owner-panel authentication. The moderator panel has fewer local controls and can stop this phone's storage service.
+- A profile card lets the user voluntarily choose a storage amount in whole GiB, save a device-local contribution preference, view a local node identifier, update the amount, revoke the preference, start the server, and stop it.
+- Pressing **Create server** starts an Android foreground service with an ongoing notification. The service binds an HTTP storage endpoint to the phone's network interfaces on TCP port 39147.
+- The node stores blocks only inside the app-private `filesDir/nexor_storage_node/chunks` directory. It does not scan or expose photos, downloads, or other personal files.
+- The local node API has a health endpoint and authenticated node/chunk endpoints. It supports upload, download and deletion of opaque blocks, a 1 MiB per-block limit, local quota enforcement, free-space checks, SHA-256 integrity values, and atomic writes.
+- The node's shared secret is generated randomly and encrypted at rest with an Android Keystore AES-256-GCM key. Requests use HMAC-SHA256 with timestamp and one-time nonce; the shared secret is not sent in the request.
 
-## Important limits
+## API outline
 
-This is a local UI and consent/settings foundation, not a deployed distributed storage network.
+- `GET /health` — public liveness check only.
+- `GET /v1/node` — signed request; returns node ID, local quota and used bytes.
+- `PUT /v1/chunks/{sha256-id}` — signed request; stores one opaque block (1 byte to 1 MiB).
+- `GET /v1/chunks/{sha256-id}` — signed request; retrieves one block.
+- `DELETE /v1/chunks/{sha256-id}` — signed request; deletes one block.
 
-- The contribution preference is stored only on the current phone. It is not uploaded to a coordinator and does not create a reachable server.
-- No background storage-node service, encrypted chunk protocol, node heartbeat, coordinator scheduling, quota enforcement across devices, replication, repair, abuse controls, or remote node shutdown has been implemented here.
-- The existing relay still stores temporary encrypted fallback envelopes in its configured object storage. Donated phone storage is not yet connected to it.
-- Android phones are often behind carrier NAT and may suspend background work. A production node needs an explicit foreground service with a persistent notification, user-controlled stop, battery/network policy, authenticated node registration, end-to-end encrypted chunks, strict app-private storage sandboxing, integrity checks, and safe removal/expiry.
-- Every device must not become an independent public server automatically. The intended architecture is one logical storage pool/coordinator with separately identified, opt-in device nodes. A donor's personal files must never be scanned or shared.
-- Admin/moderator passwords currently protect panels only on the device where they are created. They do not authenticate a remote server or grant global account moderation. Global user bans, reports, audit logs, role assignment and cluster-wide storage controls require a deployed server-side identity/role system and server APIs.
+Signed requests carry `X-Nexor-Timestamp`, `X-Nexor-Nonce` and `X-Nexor-Signature`. The signature is HMAC-SHA256 over timestamp, nonce, method, path and SHA-256 of the body. The secret itself is never sent.
 
-Do not describe storage as donated/available to the network until the node service and coordinator have been implemented, deployed, and tested across multiple physical devices.
+## Important limits — not a public/global storage network yet
+
+- The node is reachable only from devices that can reach the phone on the same local network. Carrier NAT, mobile network isolation, router firewalls and Android background restrictions can prevent reachability. There is no internet-wide coordinator, NAT traversal, peer discovery, or public endpoint registration.
+- There is not yet a user-facing client flow to pair another phone with a node and transfer blocks. The server endpoint is implemented, but end-to-end app-to-app storage transfer has not yet been integrated.
+- The local API uses HTTP rather than TLS. HMAC protects request authentication and the secret is not transmitted, but HTTP does not hide traffic metadata or protect a payload that was not encrypted before upload. Do not send plaintext or sensitive unencrypted files to this prototype.
+- The node API treats blocks as opaque bytes; it does not itself verify that the caller encrypted them end-to-end. The future client/coordinator must encrypt before upload and verify integrity and replication.
+- The selected GiB amount is a quota limit, not preallocated disk space. Actual usage grows only when blocks are uploaded. Android may still stop the service due to battery, memory, or OS policy.
+- There is no coordinator scheduling, heartbeat, replication, repair, automatic expiry, remote shutdown, abuse control, or cluster-wide accounting.
+- Revoking the contribution stops the service and disables future contribution; stored node blocks are not automatically purged by this prototype.
+- Admin/moderator passwords protect panels only on the device where they are created. They do not authenticate a remote server or grant global account moderation. Global user bans, reports, audit logs, role assignment and cluster-wide storage controls require a deployed server-side identity/role system and server APIs.
+
+Treat this as a first runnable local-network node prototype, not a production or internet-wide storage network. Do not advertise capacity as available to all Nexor users until pairing, encrypted client transfer, coordinator registration, replication and multi-device tests are complete.
