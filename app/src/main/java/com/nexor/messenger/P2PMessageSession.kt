@@ -33,6 +33,7 @@ class P2PMessageSession(
         fun onMessageRejected(reason: String)
         fun onDeliveryConfirmed(messageId: String) {}
         fun onFileTransferPayload(frame: String) {}
+        fun onAudioCallEnded() {}
     }
 
     private val activeFallbackRelayClient = if (strictServerless) null else fallbackRelayClient
@@ -91,7 +92,22 @@ class P2PMessageSession(
 
     fun startAudioCall(): Boolean = transport.startAudioCall()
 
-    fun endAudioCall() = transport.endAudioCall()
+    fun endAudioCall(): Boolean {
+        transport.endAudioCall()
+        val sessionId = olmSessionId ?: return false
+        val payload = JSONObject()
+            .put("kind", "call_control")
+            .put("control", "hangup")
+            .put("senderId", localUserId)
+            .put("recipientId", remoteUserId)
+            .put("conversationId", conversationId)
+            .toString()
+        return try {
+            transport.sendText(MessageWireFrameCodec.encodeOlm(olm.encryptMessage(sessionId, payload)))
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     @Synchronized
     fun send(plaintext: String): Boolean {
@@ -346,6 +362,15 @@ class P2PMessageSession(
                 require(frame.isNotBlank() && frame.length <= 160 * 1024)
                 listener.onFileTransferPayload(frame)
                 "file_transfer"
+            }
+            "call_control" -> {
+                require(payload.getString("senderId") == remoteUserId)
+                require(payload.getString("recipientId") == localUserId)
+                require(payload.getString("conversationId") == conversationId)
+                require(payload.getString("control") == "hangup")
+                transport.endAudioCall()
+                listener.onAudioCallEnded()
+                "call_control"
             }
             "receipt" -> {
                 val receipt = DeliveryReceipt(
