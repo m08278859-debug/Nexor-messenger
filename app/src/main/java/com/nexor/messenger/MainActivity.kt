@@ -234,7 +234,11 @@ private fun HomeScreen(
     var contributionGb by remember { mutableStateOf(if (savedContribution.gigabytes > 0) savedContribution.gigabytes.toString() else "5") }
     var contributionEnabled by remember { mutableStateOf(savedContribution.enabled) }
     var contributionNodeId by remember { mutableStateOf(savedContribution.nodeId.orEmpty()) }
-    var contributionStatus by remember { mutableStateOf(if (savedContribution.enabled) "Пожертвование сохранено на устройстве; сетевой узел ещё не запущен." else "Память не предоставляется.") }
+    var contributionStatus by remember { mutableStateOf(
+        if (savedContribution.enabled && initialNodeRuntime.running) "Сервер Nexor запущен на этом устройстве."
+        else if (savedContribution.enabled) "Пожертвование сохранено; сервер пока не запущен."
+        else "Память не предоставляется."
+    ) }
     var safetyDraft by remember { mutableStateOf("") }
     var safetyReport by remember { mutableStateOf<List<String>?>(null) }
     var transparencyExpanded by remember { mutableStateOf(false) }
