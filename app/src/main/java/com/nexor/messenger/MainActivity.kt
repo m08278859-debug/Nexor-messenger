@@ -1596,10 +1596,11 @@ private fun HomeScreen(
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = remotePeerDescription, onValueChange = { remotePeerDescription = it.take(50000) }, modifier = Modifier.fillMaxWidth(), label = { Text("Вставь предложение/ответ собеседника") }, minLines = 3)
                 Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Я создаю соединение", modifier = Modifier.weight(1f))
-                    Switch(checked = initiator, onCheckedChange = { initiator = it })
-                }
+                Text(
+                    "Роль WebRTC выбирается автоматически по Nexor ID, чтобы на двух устройствах не возникло двух одновременных offer.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                )
                 Spacer(Modifier.height(6.dp))
                 Text("Состояние: $p2pStatus", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                 if (p2pError.isNotBlank()) Text(p2pError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
@@ -1612,6 +1613,9 @@ private fun HomeScreen(
                             p2pError = "Сначала выбери и подтверди контакт."
                         } else {
                             p2pError = ""
+                            // Deterministic role selection: exactly one device initiates
+                            // the first WebRTC offer for this contact pair.
+                            initiator = userId < contact.nexorId
                             p2pCreating = true
                             p2pSession?.close()
                             p2pSession = null
@@ -1677,6 +1681,15 @@ private fun HomeScreen(
                                                         if (state == "REMOTE_VIDEO_TRACK_READY") {
                                                             remoteVideoReady = true
                                                             videoCallStatus = "Видеопоток собеседника подключён."
+                                                        }
+                                                        if (state == "REMOTE_AUDIO_TRACK_READY") {
+                                                            audioCallStatus = "Аудиоканал собеседника подключён."
+                                                        }
+                                                        if (state == "ICE_CONNECTED") {
+                                                            if (audioPrepared || videoPrepared) {
+                                                                audioCallStatus = "Звонок соединён напрямую."
+                                                                videoCallStatus = "Медиасоединение установлено."
+                                                            }
                                                         }
                                                         if (state == "VIDEO_STOPPED") {
                                                             videoPrepared = false
