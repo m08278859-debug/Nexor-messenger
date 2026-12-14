@@ -1,0 +1,15 @@
+{
+  "name": "nexor-temporary-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check src/b2-storage.mjs && node --check src/queue-policy.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.800.0"
+  }
+}
