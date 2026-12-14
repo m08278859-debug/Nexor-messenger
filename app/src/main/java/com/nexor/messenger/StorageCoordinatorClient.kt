@@ -32,6 +32,26 @@ data class StorageCoordinatorNode(
     val online: Boolean
 )
 
+data class StorageServerMetrics(
+    val sampledAt: String,
+    val uptimeSeconds: Long,
+    val processCpuPercent: Double,
+    val processRssBytes: Long,
+    val heapUsedBytes: Long,
+    val heapTotalBytes: Long,
+    val hostCpuCores: Int,
+    val hostLoadAverage: List<Double>,
+    val hostTotalMemoryBytes: Long,
+    val hostFreeMemoryBytes: Long,
+    val databaseTotalConnections: Long?,
+    val databaseIdleConnections: Long?,
+    val databaseWaitingRequests: Long?,
+    val requests: Long,
+    val requestBytes: Long,
+    val responseBytes: Long,
+    val serverErrors5xx: Long
+)
+
 /** HTTPS-only client for registering this phone in the shared storage pool. */
 internal class StorageCoordinatorClient(config: FallbackRelayConfig) {
     private val root = config.baseUrl.trimEnd('/')
@@ -152,6 +172,42 @@ internal class StorageCoordinatorClient(config: FallbackRelayConfig) {
                     online = item.optBoolean("online")
                 )
             }
+        }
+    }
+
+    fun fetchServerMetrics(): StorageServerMetrics {
+        val response = execute(
+            Request.Builder().url("$root/v1/admin/metrics")
+                .header("Authorization", "Bearer $userToken")
+                .get().build()
+        )
+        return response.use {
+            if (!it.isSuccessful) throw IllegalStateException("Нет доступа к мониторингу сервера (HTTP ${it.code}).")
+            val json = JSONObject(it.body?.string().orEmpty())
+            val process = json.getJSONObject("process")
+            val host = json.getJSONObject("host")
+            val database = json.getJSONObject("database")
+            val traffic = json.getJSONObject("traffic")
+            val load = host.optJSONArray("loadAverage")
+            StorageServerMetrics(
+                sampledAt = json.optString("sampledAt"),
+                uptimeSeconds = json.optLong("uptimeSeconds"),
+                processCpuPercent = process.optDouble("cpuPercent"),
+                processRssBytes = process.optLong("rssBytes"),
+                heapUsedBytes = process.optLong("heapUsedBytes"),
+                heapTotalBytes = process.optLong("heapTotalBytes"),
+                hostCpuCores = host.optInt("cpuCores"),
+                hostLoadAverage = if (load == null) emptyList() else (0 until load.length()).map { index -> load.optDouble(index) },
+                hostTotalMemoryBytes = host.optLong("totalMemoryBytes"),
+                hostFreeMemoryBytes = host.optLong("freeMemoryBytes"),
+                databaseTotalConnections = if (database.isNull("totalConnections")) null else database.optLong("totalConnections"),
+                databaseIdleConnections = if (database.isNull("idleConnections")) null else database.optLong("idleConnections"),
+                databaseWaitingRequests = if (database.isNull("waitingRequests")) null else database.optLong("waitingRequests"),
+                requests = traffic.optLong("requests"),
+                requestBytes = traffic.optLong("requestBytesFromContentLength"),
+                responseBytes = traffic.optLong("responseBytes"),
+                serverErrors5xx = traffic.optLong("serverErrors5xx")
+            )
         }
     }
 
