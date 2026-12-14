@@ -1,0 +1,36 @@
+# Nexor P2P-first temporary fallback relay
+
+P2P remains the normal delivery path. The relay is a separate, optional mailbox used only when direct P2P cannot complete. It stores opaque end-to-end encrypted Olm frames in a private Backblaze B2 bucket. It does not replace P2P or hold plaintext or Olm keys.
+
+## Included in this branch
+- Backblaze B2 S3-compatible ciphertext adapter.
+- P2P-first fallback policy helper and unit tests.
+- HTTP API for sender enqueue, recipient mailbox fetch, and recipient acknowledgement.
+- PostgreSQL metadata, advisory-lock quota reservation, 10 GiB hard cap, seven-day TTL, and periodic expiry cleanup.
+- Bearer-token authentication with token hashes held in process memory; token values are provided only through server environment configuration.
+- Ciphertext SHA-256 integrity verification on retrieval.
+
+## API
+- `GET /health`
+- `POST /v1/envelopes` authenticated sender: `{ "id", "recipientId", "ciphertextBase64", "expiresAt" }`
+- `GET /v1/mailbox` authenticated recipient: returns up to 20 queued ciphertext envelopes.
+- `GET /v1/envelopes/{id}` authenticated recipient fetch.
+- `POST /v1/envelopes/{id}/ack` authenticated recipient: `{ "messageId", "persisted": true, "sha256" }`; the relay deletes the B2 object only after recipient authentication and matching content hash.
+
+## Server configuration
+Requires Node 20+, PostgreSQL, a private B2 bucket, and TLS at the hosting edge:
+- `DATABASE_URL`
+- `NEXOR_RELAY_USERS_JSON`: JSON object mapping provisioned Nexor user IDs to individual random bearer tokens (minimum 32 bytes). Do not commit this value.
+- `B2_S3_ENDPOINT`, `B2_REGION`, `B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET`
+- Optional `NEXOR_RELAY_MAX_BYTES` (cannot exceed 10 GiB), `PORT`, `HOST`, `PGSSLMODE`.
+
+Never put B2 credentials or bearer tokens in Android source, Git, screenshots, or chat. The service must be served over HTTPS. A Dockerfile is included for deployment to a host with Node 20+, PostgreSQL connectivity, and outbound B2 access. The relay is not deployed by this repository change.
+
+## Important integration/release gaps
+- Android now has an optional HTTPS client and encrypted settings for the relay. It queues an Olm frame only when direct WebRTC send rejects it, and polls the mailbox only while the direct data channel is unavailable. The initial Olm handshake still requires P2P.
+- The API acknowledgement is authorized by the recipient's bearer token and ciphertext hash; it is not yet a server-verified ECDSA/Tink signed DeliveryReceipt. Do not describe this as cryptographic receipt verification.
+- User tokens must be securely provisioned to devices; the current local-only profile flow does not register relay credentials.
+- No B2 bucket, PostgreSQL instance, relay host, or provider credentials have been provisioned.
+- A WebRTC send that succeeds locally but never receives a recipient receipt is not yet automatically copied to fallback; a durable no-ack timeout/replay design remains required.
+- End-to-end tests on two Android devices, provider outage tests, TLS deployment checks, and external security review remain required.
+- If the relay is full or unavailable, the sender's existing encrypted local outbox remains authoritative. Never mark a message delivered merely because it was queued.

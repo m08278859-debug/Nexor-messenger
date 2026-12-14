@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
@@ -115,6 +116,7 @@ private fun NexorApp(
     var nickname by remember { mutableStateOf(initialProfile?.nickname.orEmpty()) }
     var userId by remember { mutableStateOf(initialProfile?.userId.orEmpty()) }
     var nicknameInput by remember { mutableStateOf("") }
+    var phoneNumberInput by remember { mutableStateOf("") }
 
     if (userId.isBlank() || nickname.isBlank()) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
@@ -122,7 +124,7 @@ private fun NexorApp(
             Spacer(Modifier.height(12.dp))
             Text("Твой мессенджер.", fontSize = 30.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
-            Text("Создай локальный профиль. Номер телефона, почта и Google-аккаунт не нужны.")
+            Text("Создай профиль Nexor. Номер телефона можно добавить по желанию или пропустить.")
             if (profileUnreadable) {
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -140,21 +142,34 @@ private fun NexorApp(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None)
             )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = phoneNumberInput,
+                onValueChange = { phoneNumberInput = it.filter { ch -> ch.isDigit() || ch == '+' || ch == ' ' || ch == '-' || ch == '(' || ch == ')' }.take(24) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Номер телефона (необязательно)") },
+                placeholder = { Text("+49 123 456789") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+            )
+            Text("Номер пока сохраняется только на этом устройстве. Поиск людей и звонки по номеру ещё не подключены.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = {
                     val clean = nicknameInput.trim()
-                    if (ProfileRules.isValidNickname(clean)) {
+                    val phone = phoneNumberInput.trim().takeIf { it.isNotBlank() }
+                    if (ProfileRules.isValidNickname(clean) && (phone == null || ProfileRules.isValidOptionalPhone(phone))) {
                         val profile = UserProfile(
                             clean,
-                            UUID.randomUUID().toString().replace("-", "").take(12).uppercase()
+                            UUID.randomUUID().toString().replace("-", "").take(12).uppercase(),
+                            phone
                         )
                         onSaveProfile(profile)
                         nickname = profile.nickname
                         userId = profile.userId
                     }
                 },
-                enabled = ProfileRules.isValidNickname(nicknameInput.trim()),
+                enabled = ProfileRules.isValidNickname(nicknameInput.trim()) && (phoneNumberInput.isBlank() || ProfileRules.isValidOptionalPhone(phoneNumberInput.trim())),
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Создать профиль") }
             Spacer(Modifier.height(12.dp))
@@ -218,6 +233,17 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var attachmentToSave by remember { mutableStateOf<ChatAttachment?>(null) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val appContext = LocalContext.current.applicationContext
+    val fallbackRelayConfigStore = remember(appContext) { FallbackRelayConfigStore(appContext) }
+    val savedFallbackRelayConfig = remember(appContext) { fallbackRelayConfigStore.read() }
+    var fallbackRelayBaseUrl by remember { mutableStateOf(savedFallbackRelayConfig?.baseUrl.orEmpty()) }
+    var fallbackRelayToken by remember { mutableStateOf(savedFallbackRelayConfig?.bearerToken.orEmpty()) }
+    var fallbackRelayStatus by remember { mutableStateOf(if (savedFallbackRelayConfig != null) "Настройки сохранены в зашифрованном виде на этом устройстве." else "Резервная доставка не настроена.") }
+    val turnConfigStore = remember(appContext) { TurnServerConfigStore(appContext) }
+    val savedTurnConfig = remember(appContext) { turnConfigStore.read() }
+    var turnUrl by remember { mutableStateOf(savedTurnConfig?.url.orEmpty()) }
+    var turnUsername by remember { mutableStateOf(savedTurnConfig?.username.orEmpty()) }
+    var turnCredential by remember { mutableStateOf(savedTurnConfig?.credential.orEmpty()) }
+    var turnStatus by remember { mutableStateOf(if (savedTurnConfig != null) "TURN-настройки сохранены на устройстве." else "TURN не настроен: пока используются STUN и прямой ICE.") }
     val dhtDiscovery = remember(appContext) { DhtPeerDiscovery(appContext) }
     var dhtStatus by remember { mutableStateOf("Запуск DHT-узла…") }
     var dhtSearchStatus by remember { mutableStateOf("") }
@@ -236,6 +262,30 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     DisposableEffect(dhtDiscovery) {
         onDispose {
             Thread({ dhtDiscovery.close() }, "Nexor-DHT-stop").start()
+        }
+    }
+
+    LaunchedEffect(p2pSession, p2pStatus) {
+        val session = p2pSession ?: return@LaunchedEffect
+        while (true) {
+            // The local encrypted outbox is authoritative. Retry unacknowledged
+            // messages even while the channel stays open: OPEN is not delivery.
+            try {
+                withContext(Dispatchers.IO) { session.retryPending() }
+            } catch (error: Exception) {
+                p2pError = "Повторная отправка: " + (error.message ?: "временная ошибка")
+            }
+
+            // The reserve mailbox is strictly secondary and is not polled while
+            // the direct data channel is healthy.
+            if (p2pStatus != "DATA_CHANNEL_OPEN") {
+                try {
+                    withContext(Dispatchers.IO) { session.pollFallbackMailbox() }
+                } catch (error: Exception) {
+                    p2pError = "Резервная доставка: " + (error.message ?: "временная ошибка")
+                }
+            }
+            delay(15_000)
         }
     }
 
@@ -891,7 +941,11 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                                         }
                                                     }
                                                 }
-                                            }
+                                            },
+                                            fallbackRelayClient = FallbackRelayConfigStore(appContext).read()?.let {
+                                                FallbackRelayClient(it.baseUrl, it.bearerToken)
+                                            },
+                                            turnServerConfig = TurnServerConfigStore(appContext).read()
                                         )
                                     }
                                     p2pSession?.close()
@@ -1122,6 +1176,118 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 }
                 Spacer(Modifier.height(6.dp))
                 Text("Проверка эвристическая: возможны пропуски и ложные срабатывания. Это не антивирус и не отправка сообщения.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("TURN-сервер для сложных сетей", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("TURN помогает передавать WebRTC-трафик через сервер, если прямое соединение блокируется NAT или мобильной сетью. Здесь задаются данные уже размещённого TURN-сервера; сам сервер приложение не создаёт.")
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = turnUrl,
+                    onValueChange = { turnUrl = it.take(512) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("TURN URL (например turn:host:3478 или turns:host:5349)") },
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = turnUsername,
+                    onValueChange = { turnUsername = it.take(256) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Имя пользователя TURN") },
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = turnCredential,
+                    onValueChange = { turnCredential = it.take(512) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Временный пароль / credential TURN") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        try {
+                            if (turnUrl.isBlank()) {
+                                turnConfigStore.clear()
+                                turnUsername = ""
+                                turnCredential = ""
+                                turnStatus = "TURN отключён. Используются только STUN и прямой ICE."
+                            } else {
+                                turnConfigStore.save(TurnServerConfig(turnUrl.trim(), turnUsername.trim(), turnCredential))
+                                turnStatus = "TURN сохранён зашифрованно. Переподключись к контакту для применения."
+                            }
+                            p2pSession?.close()
+                            p2pSession = null
+                            p2pStatus = "Переподключись для применения ICE-настроек."
+                        } catch (error: Exception) {
+                            turnStatus = error.message ?: "Не удалось сохранить TURN-настройки."
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Сохранить TURN-настройки") }
+                Text(turnStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                Spacer(Modifier.height(4.dp))
+                Text("Не вставляй сюда пароль администратора. Используй только отдельные временные TURN-учётные данные. Без размещённого TURN-сервера это поле само по себе соединение не улучшит.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("Резервная доставка при сбое P2P", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("Обычно сообщения идут напрямую через P2P. Этот адрес используется только как временная очередь, когда P2P-канал не принимает зашифрованное сообщение.")
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = fallbackRelayBaseUrl,
+                    onValueChange = { fallbackRelayBaseUrl = it.take(512) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("HTTPS-адрес резервного сервиса") },
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = fallbackRelayToken,
+                    onValueChange = { fallbackRelayToken = it.take(512) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Персональный токен этого Nexor ID") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        try {
+                            fallbackRelayConfigStore.save(FallbackRelayConfig(fallbackRelayBaseUrl.trim(), fallbackRelayToken.trim()))
+                            fallbackRelayStatus = "Настройки сохранены зашифрованно. Переподключись к контакту, чтобы применить их."
+                            p2pSession?.close()
+                            p2pSession = null
+                            p2pStatus = "Переподключись для применения настроек резервной доставки."
+                        } catch (error: Exception) {
+                            fallbackRelayStatus = error.message ?: "Не удалось сохранить настройки."
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Сохранить резервные настройки") }
+                OutlinedButton(
+                    onClick = {
+                        fallbackRelayConfigStore.clear()
+                        fallbackRelayBaseUrl = ""
+                        fallbackRelayToken = ""
+                        fallbackRelayStatus = "Резервная доставка отключена."
+                        p2pSession?.close()
+                        p2pSession = null
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Отключить резервную доставку") }
+                Text(fallbackRelayStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                Spacer(Modifier.height(4.dp))
+                Text("Пока сервер не размещён и личные токены не выданы, функция не активна. Токен хранится с шифрованием Android Keystore; не отправляй его никому.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
             }
         }
         Spacer(Modifier.height(16.dp))

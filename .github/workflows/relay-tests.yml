@@ -1,0 +1,30 @@
+name: Relay tests
+
+on:
+  push:
+    branches: [ "feature/p2p-first-fallback-storage" ]
+    paths:
+      - "relay/**"
+      - ".github/workflows/relay-tests.yml"
+  pull_request:
+    paths:
+      - "relay/**"
+      - ".github/workflows/relay-tests.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: relay/package.json
+      - run: npm install
+      - run: npm run check
+      - run: npm test

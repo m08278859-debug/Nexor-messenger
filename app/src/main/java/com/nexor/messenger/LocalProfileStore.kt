@@ -12,7 +12,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-data class UserProfile(val nickname: String, val userId: String)
+data class UserProfile(val nickname: String, val userId: String, val phoneNumber: String? = null)
 
 sealed class ProfileReadResult {
     data object Empty : ProfileReadResult()
@@ -34,7 +34,7 @@ class LocalProfileStore(context: Context) {
             if (!ProfileRules.isValidNickname(nickname) || userId.isBlank()) {
                 ProfileReadResult.Unreadable
             } else {
-                ProfileReadResult.Loaded(UserProfile(nickname, userId))
+                ProfileReadResult.Loaded(UserProfile(nickname, userId, json.optString("phoneNumber").takeIf { it.isNotBlank() }))
             }
         } catch (_: Exception) {
             ProfileReadResult.Unreadable
@@ -44,7 +44,8 @@ class LocalProfileStore(context: Context) {
     fun save(profile: UserProfile) {
         require(ProfileRules.isValidNickname(profile.nickname))
         require(profile.userId.isNotBlank())
-        val json = JSONObject().put("nickname", profile.nickname).put("userId", profile.userId).toString()
+        require(profile.phoneNumber == null || ProfileRules.isValidOptionalPhone(profile.phoneNumber))
+        val json = JSONObject().put("nickname", profile.nickname).put("userId", profile.userId).put("phoneNumber", profile.phoneNumber.orEmpty()).toString()
         val packed = encrypt(json.toByteArray(StandardCharsets.UTF_8))
         val encoded = Base64.encodeToString(packed, Base64.NO_WRAP)
         check(preferences.edit().putString(PROFILE_BLOB_KEY, encoded).commit()) {

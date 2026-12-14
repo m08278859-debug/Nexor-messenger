@@ -3,6 +3,8 @@ package com.nexor.messenger
 import android.content.Context
 import org.json.JSONObject
 import java.util.UUID
+import java.security.MessageDigest
+import android.util.Base64
 
 /**
  * WebRTC transport backed by the vodozemac Olm ratchet.
@@ -19,7 +21,9 @@ class P2PMessageSession(
     private val trustedRemoteSigningPublicKeyJson: String,
     private val replayGuard: MessageReplayGuard,
     private val historyStore: EncryptedMessageHistoryStore,
-    private val listener: Listener
+    private val listener: Listener,
+    private val fallbackRelayClient: FallbackRelayClient? = null,
+    private val turnServerConfig: TurnServerConfig? = null
 ) {
     interface Listener {
         fun onConnectionState(state: String)
@@ -41,6 +45,7 @@ class P2PMessageSession(
     private val transport = WebRtcP2PTransport(
         context = context,
         initiator = initiator,
+        turnServer = turnServerConfig,
         listener = object : WebRtcP2PTransport.Listener {
             override fun onStateChanged(state: String) {
                 listener.onConnectionState(state)
@@ -96,9 +101,11 @@ class P2PMessageSession(
     fun retryPending(): Int {
         if (olmSessionId == null) return 0
         var accepted = 0
-        historyStore.pendingOutgoing(conversationId).forEach { record ->
-            if (transmit(record)) accepted++
-        }
+        historyStore.pendingOutgoing(conversationId)
+            .filter { it.nextAttemptAtEpochMillis <= System.currentTimeMillis() }
+            .forEach { record ->
+                if (transmit(record)) accepted++
+            }
         return accepted
     }
 
@@ -147,16 +154,91 @@ class P2PMessageSession(
             .put("createdAt", record.createdAtEpochMillis)
             .put("plaintext", record.plaintext)
             .toString()
-        val encrypted = olm.encryptMessage(sessionId, payload)
-        val accepted = transport.sendText(MessageWireFrameCodec.encodeOlm(encrypted))
-        if (accepted) {
-            historyStore.save(record.copy(deliveryState = MessageDeliveryState.SENT_TO_TRANSPORT))
+        // Encrypt once and persist the exact Olm frame before any network send.
+        // Re-encrypting on every retry advances the ratchet and can strand the
+        // receiver behind skipped message keys while the sender is offline.
+        val encodedFrame = record.encryptedFrameBase64 ?: run {
+            val encrypted = olm.encryptMessage(sessionId, payload)
+            MessageWireFrameCodec.encodeOlm(encrypted)
         }
-        return accepted
+        val prepared = if (record.encryptedFrameBase64 == null) {
+            record.copy(encryptedFrameBase64 = encodedFrame)
+        } else record
+        if (prepared !== record) historyStore.save(prepared)
+
+        // WebRTC send() only means the local data channel accepted the bytes.
+        // It is not a recipient delivery acknowledgement. Keep the encrypted
+        // outbox record pending and retry the same authenticated frame.
+        val acceptedByP2P = transport.sendText(encodedFrame)
+        val shouldUseFallback = !acceptedByP2P || (record.attemptCount >= FALLBACK_AFTER_ATTEMPTS && !record.fallbackQueued)
+        val queued = if (shouldUseFallback) {
+            try {
+                fallbackRelayClient?.enqueue(record.messageId, remoteUserId, encodedFrame) == true
+            } catch (error: Exception) {
+                listener.onMessageRejected("Резервная доставка пока недоступна: " + (error.message ?: "ошибка сети"))
+                false
+            }
+        } else false
+
+        val now = System.currentTimeMillis()
+        val attempt = prepared.attemptCount + 1
+        historyStore.save(
+            prepared.copy(
+                deliveryState = if (acceptedByP2P || queued) MessageDeliveryState.SENT_TO_TRANSPORT else MessageDeliveryState.PENDING,
+                attemptCount = attempt,
+                nextAttemptAtEpochMillis = now + P2PRetryPolicy.delayMillis(attempt),
+                fallbackQueued = record.fallbackQueued || queued
+            )
+        )
+        return acceptedByP2P || queued
+    }
+
+    /**
+     * Fetches temporary ciphertext while this chat is active. The relay copy is
+     * acknowledged only after Olm decryption, local persistence, and replay-guard
+     * registration have completed successfully.
+     */
+    @Synchronized
+    fun pollFallbackMailbox(): Int {
+        val relay = fallbackRelayClient ?: return 0
+        var processed = 0
+        relay.fetchMailbox().forEach { envelope ->
+            try {
+                val frameBytes = Base64.decode(envelope.ciphertextBase64, Base64.DEFAULT)
+                val digest = MessageDigest.getInstance("SHA-256")
+                    .digest(frameBytes)
+                    .joinToString("") { "%02x".format(it) }
+                require(digest == envelope.sha256) { "Резервное сообщение не прошло проверку целостности." }
+                val encoded = String(frameBytes, Charsets.UTF_8)
+                val processedKind = when (val frame = MessageWireFrameCodec.decode(encoded)) {
+                    is MessageWireFrame.Olm -> handleOlmMessage(frame.message)
+                    else -> throw IllegalArgumentException("В резервной очереди найден неподдерживаемый тип кадра.")
+                }
+                when {
+                    processedKind.startsWith("chat:") -> {
+                        val messageId = processedKind.removePrefix("chat:")
+                        require(envelope.id == messageId && replayGuard.contains(conversationId, messageId)) {
+                            "Полученное сообщение не совпадает с ID резервной записи."
+                        }
+                    }
+                    processedKind.startsWith("receipt:") -> {
+                        require(envelope.id.startsWith("receipt_")) {
+                            "ID резервной квитанции имеет неверный формат."
+                        }
+                    }
+                    else -> throw IllegalArgumentException("Резервная очередь содержит неподдерживаемый тип сообщения.")
+                }
+                require(relay.acknowledgePersisted(envelope)) { "Сервер не подтвердил удаление резервной копии." }
+                processed++
+            } catch (error: Exception) {
+                listener.onMessageRejected("Резервная доставка: " + (error.message ?: "ошибка обработки"))
+            }
+        }
+        return processed
     }
 
     @Synchronized
-    private fun handleOlmMessage(message: JSONObject) {
+    private fun handleOlmMessage(message: JSONObject): String {
         val sessionId = olmSessionId
         val plaintext = if (sessionId == null) {
             require(message.optInt("message_type", -1) == 0) {
@@ -174,11 +256,11 @@ class P2PMessageSession(
             }
             olm.decryptMessage(sessionId, message)
         }
-        handleOlmPayload(plaintext)
+        return handleOlmPayload(plaintext)
     }
 
     @Synchronized
-    private fun handleOlmPayload(encoded: String) {
+    private fun handleOlmPayload(encoded: String): String {
         val payload = JSONObject(encoded)
         when (payload.getString("kind")) {
             "session_init" -> {
@@ -186,6 +268,7 @@ class P2PMessageSession(
                 require(payload.getString("recipientId") == localUserId)
                 require(payload.getString("conversationId") == conversationId)
                 retryPending()
+                "session_init"
             }
             "chat" -> {
                 val messageId = payload.getString("messageId")
@@ -199,7 +282,7 @@ class P2PMessageSession(
                 require(messageId.isNotBlank() && createdAt > 0L && body.isNotBlank())
                 if (replayGuard.contains(conversationId, messageId)) {
                     sendReceipt(messageId)
-                    return
+                    return "chat:$messageId"
                 }
                 val received = ReceivedMessage(
                     messageId = messageId,
@@ -224,6 +307,7 @@ class P2PMessageSession(
                 replayGuard.remember(conversationId, messageId)
                 sendReceipt(messageId)
                 listener.onMessageReceived(received)
+                "chat:$messageId"
             }
             "receipt" -> {
                 val receipt = DeliveryReceipt(
@@ -235,7 +319,8 @@ class P2PMessageSession(
                     issuedAtEpochMillis = payload.getLong("issuedAtEpochMillis"),
                     signatureBase64 = payload.getString("signatureBase64")
                 )
-                handleDeliveryReceipt(receipt)
+                require(handleDeliveryReceipt(receipt)) { "Квитанция не относится к сохранённому исходящему сообщению." }
+                "receipt:${receipt.messageId}"
             }
             else -> throw IllegalArgumentException("Unknown Olm payload kind")
         }
@@ -262,25 +347,38 @@ class P2PMessageSession(
             .put("signatureBase64", receipt.signatureBase64)
             .toString()
         val encrypted = olm.encryptMessage(sessionId, payload)
-        transport.sendText(MessageWireFrameCodec.encodeOlm(encrypted))
+        val frame = MessageWireFrameCodec.encodeOlm(encrypted)
+        if (!transport.sendText(frame)) {
+            try {
+                // Receipts use a distinct relay envelope ID: the message ID already
+                // identifies the original sender's queued chat envelope.
+                fallbackRelayClient?.enqueue("receipt_${UUID.randomUUID()}", remoteUserId, frame)
+            } catch (error: Exception) {
+                listener.onMessageRejected("Не удалось отправить квитанцию доставки: " + (error.message ?: "ошибка сети"))
+            }
+        }
     }
 
-    private fun handleDeliveryReceipt(receipt: DeliveryReceipt) {
+    private fun handleDeliveryReceipt(receipt: DeliveryReceipt): Boolean {
         receipt.verify(
             trustedSenderSigningPublicKeyJson = trustedRemoteSigningPublicKeyJson,
             expectedSenderId = remoteUserId,
             expectedRecipientId = localUserId,
             expectedConversationId = conversationId
         )
-        if (historyStore.markDelivered(
-                messageId = receipt.messageId,
-                expectedConversationId = conversationId,
-                expectedSenderId = localUserId,
-                expectedRecipientId = remoteUserId
-            )) {
-            listener.onDeliveryConfirmed(receipt.messageId)
-        }
+        val marked = historyStore.markDelivered(
+            messageId = receipt.messageId,
+            expectedConversationId = conversationId,
+            expectedSenderId = localUserId,
+            expectedRecipientId = remoteUserId
+        )
+        if (marked) listener.onDeliveryConfirmed(receipt.messageId)
+        return marked
     }
 
     fun close() = transport.close()
+
+    private companion object {
+        const val FALLBACK_AFTER_ATTEMPTS = 3
+    }
 }
