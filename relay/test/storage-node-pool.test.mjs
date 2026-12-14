@@ -87,8 +87,8 @@ test("simulates sender delivery through unrelated nodes, split storage, recipien
   const senderId = "sender-user";
   const recipientId = "recipient-user";
   const storageNodes = [
-    node("unrelated-node-a", MIN_NODE_QUOTA_BYTES - 6),
-    node("unrelated-node-b", MIN_NODE_QUOTA_BYTES - 4)
+    node("unrelated-node-a", MIN_NODE_QUOTA_BYTES - 12),
+    node("unrelated-node-b", MIN_NODE_QUOTA_BYTES - 12)
   ];
   const ciphertext = Buffer.from("opaque-encrypted-message");
   const plan = planStoragePlacement(storageNodes, ciphertext.length, now);
