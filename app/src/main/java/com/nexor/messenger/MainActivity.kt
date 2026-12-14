@@ -233,6 +233,7 @@ private fun HomeScreen(
     var nodeRuntimeMessage by remember { mutableStateOf(initialNodeRuntime.message) }
     var contributionGb by remember { mutableStateOf(if (savedContribution.gigabytes > 0.0) savedContribution.gigabytes.toString() else "1.0") }
     var contributionEnabled by remember { mutableStateOf(savedContribution.enabled) }
+    var contributionRole by remember { mutableStateOf(savedContribution.role) }
     var contributionNodeId by remember { mutableStateOf(savedContribution.nodeId.orEmpty()) }
     var contributionStatus by remember { mutableStateOf(
         if (savedContribution.enabled && initialNodeRuntime.running) "Сервер Nexor запущен на этом устройстве."
@@ -356,6 +357,7 @@ private fun HomeScreen(
                 }
                 val state = withContext(Dispatchers.IO) { contributionStore.enable(amount, role) }
                 contributionEnabled = state.enabled
+                contributionRole = state.role
                 contributionGb = state.gigabytes.toString()
                 contributionNodeId = state.nodeId.orEmpty()
                 StorageNodeService.start(appContext)
@@ -923,6 +925,8 @@ private fun HomeScreen(
                                 StorageNodeService.stop(appContext)
                                 val state = withContext(Dispatchers.IO) { contributionStore.disable() }
                                 contributionEnabled = state.enabled
+                                contributionRole = state.role
+                                contributionGb = state.gigabytes.toString()
                                 nodeRunning = false
                                 nodeRuntimeMessage = "Узел остановлен."
                                 contributionStatus = "Пожертвование отключено. Файлы пользователя не затрагиваются."
