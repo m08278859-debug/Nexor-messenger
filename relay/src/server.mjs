@@ -293,7 +293,10 @@ export function createRelayServer({ storage, pool, users, roles = new Map(), sto
       }
       if (request.method === "POST" && url.pathname === "/v1/storage/placements") {
         const body = await readJson(request);
-        const placement = await nodeRegistry.reservePlacement(userId, body?.requiredBytes);
+        if (!Number.isSafeInteger(body?.requiredBytes) || body.requiredBytes <= 0 || body.requiredBytes > MAX_ENVELOPE_BYTES) {
+          return send(response, 400, { error: "requiredBytes is outside the supported encrypted-message size limit" });
+        }
+        const placement = await nodeRegistry.reservePlacement(userId, body.requiredBytes);
         return placement
           ? send(response, 201, placement)
           : send(response, 507, { error: "Insufficient online community storage capacity" });
