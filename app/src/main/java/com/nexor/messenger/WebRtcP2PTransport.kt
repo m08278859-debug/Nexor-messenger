@@ -30,7 +30,8 @@ class WebRtcP2PTransport(
         "stun:stun4.l.google.com:19302"
     ),
     // Optional operator-provided TURN credentials. No public credentials are bundled.
-    turnServer: TurnServerConfig? = null
+    turnServer: TurnServerConfig? = null,
+    private val serverlessOnly: Boolean = false
 ) {
     interface Listener {
         fun onStateChanged(state: String)
@@ -48,8 +49,10 @@ class WebRtcP2PTransport(
     init {
         val factory = sharedFactory(appContext)
         val iceServers = buildList {
-            stunUrls.forEach { url -> add(PeerConnection.IceServer.builder(url).createIceServer()) }
-            turnServer?.let { turn ->
+            if (!serverlessOnly) {
+                stunUrls.forEach { url -> add(PeerConnection.IceServer.builder(url).createIceServer()) }
+            }
+            (if (serverlessOnly) null else turnServer)?.let { turn ->
                 add(
                     PeerConnection.IceServer.builder(turn.url)
                         .setUsername(turn.username)

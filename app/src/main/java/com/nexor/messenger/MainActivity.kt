@@ -243,21 +243,13 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var turnUrl by remember { mutableStateOf(savedTurnConfig?.url.orEmpty()) }
     var turnUsername by remember { mutableStateOf(savedTurnConfig?.username.orEmpty()) }
     var turnCredential by remember { mutableStateOf(savedTurnConfig?.credential.orEmpty()) }
-    var turnStatus by remember { mutableStateOf(if (savedTurnConfig != null) "TURN-настройки сохранены на устройстве." else "TURN не настроен: пока используются STUN и прямой ICE.") }
+    var turnStatus by remember { mutableStateOf(if (savedTurnConfig != null) "TURN-настройки сохранены, но строгий режим их не использует." else "В строгом режиме STUN и TURN не используются.") }
     val dhtDiscovery = remember(appContext) { DhtPeerDiscovery(appContext) }
-    var dhtStatus by remember { mutableStateOf("Запуск DHT-узла…") }
+    var dhtStatus by remember { mutableStateOf("DHT отключена: прямое соединение без серверов.") }
     var dhtSearchStatus by remember { mutableStateOf("") }
     var dhtSearchResults by remember { mutableStateOf<List<DhtPeerDiscovery.PeerResult>>(emptyList()) }
     LaunchedEffect(userId) {
-        dhtStatus = "Подключаюсь к распределённой сети…"
-        try {
-            val peerId = withContext(Dispatchers.IO) {
-                dhtDiscovery.startAndAnnounce(userId)
-            }
-            dhtStatus = "DHT активен. Устройство опубликовано. Peer ID: " + peerId.take(18) + "…"
-        } catch (error: Exception) {
-            dhtStatus = "DHT пока недоступен: " + (error.message ?: "ошибка запуска")
-        }
+        dhtStatus = "DHT отключена: используется строгое прямое P2P-соединение."
     }
     DisposableEffect(dhtDiscovery) {
         onDispose {
@@ -289,28 +281,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         }
     }
 
-    LaunchedEffect(p2pSession, dhtSignalChannel) {
-        val session = p2pSession ?: return@LaunchedEffect
-        val channel = dhtSignalChannel ?: return@LaunchedEffect
-        dhtSignalApplied = false
-        while (true) {
-            if (!dhtSignalApplied) {
-                try {
-                    val remoteDescription = withContext(Dispatchers.IO) {
-                        channel.pollRemoteDescription()
-                    }
-                    if (remoteDescription != null && session.applyRemoteDescription(remoteDescription)) {
-                        remotePeerDescription = remoteDescription
-                        dhtSignalApplied = true
-                        p2pStatus = "SDP получен и проверен через DHT. Устанавливаю прямое P2P-соединение…"
-                    }
-                } catch (error: Exception) {
-                    p2pError = "DHT-сигналинг: " + (error.message ?: "временная ошибка")
-                }
-            }
-            delay(3_000)
-        }
-    }
+    // Strict serverless mode does not poll a DHT or any hosted signaling endpoint.
 
     val avatarPrefs = remember(appContext) { appContext.getSharedPreferences("nexter_profile_ui", Context.MODE_PRIVATE) }
     val profilePrefs = remember(appContext) { appContext.getSharedPreferences("nexter_profile_details", Context.MODE_PRIVATE) }
@@ -846,7 +817,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     Text("Выбранный чат: " + trustedContacts.firstOrNull { stableConversationId(userId, it.nexorId) == activeConversationId }?.nexorId.orEmpty(), fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("Каталог профилей и обязательный сервер сигналинга не используются. Обмен WebRTC offer/answer выполняется через подписанные и зашифрованные IPNS-записи в распределённой DHT-сети. Если DHT недоступна или NAT не позволяет прямое соединение, автоматическое подключение может не сработать.")
+                Text("Строгий режим без серверов: нет DHT, каталога, STUN, TURN и облачной очереди. Для соединения обменяйтесь кодами offer/answer вручную. Лучше всего работает в одной Wi-Fi сети; через разные сети прямое соединение может быть недоступно.")
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = remotePeerDescription, onValueChange = { remotePeerDescription = it.take(50000) }, modifier = Modifier.fillMaxWidth(), label = { Text("Вставь предложение/ответ собеседника") }, minLines = 3)
                 Spacer(Modifier.height(6.dp))
@@ -879,16 +850,6 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                     val session = withContext(Dispatchers.IO) {
                                         val cryptoIdentity = MessageCryptoIdentityStore(appContext).loadOrCreate()
                                         val signingIdentity = MessageSigningIdentityStore(appContext).loadOrCreate()
-                                        val signalChannel = DhtSignalingChannel(
-                                            discovery = dhtDiscovery,
-                                            localUserId = userId,
-                                            remoteUserId = contact.nexorId,
-                                            conversationId = activeConversationId,
-                                            localEncryptionIdentity = cryptoIdentity,
-                                            remoteEncryptionPublicKeyJson = contact.encryptionPublicKeyJson,
-                                            localSigningIdentity = signingIdentity,
-                                            trustedRemoteSigningPublicKeyJson = contact.signingPublicKeyJson
-                                        )
                                         P2PMessageSession(
                                             context = appContext,
                                             initiator = initiator,
@@ -905,16 +866,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                                 override fun onLocalDescription(descriptionJson: String) {
                                                     mainHandler.post {
                                                         localPeerDescription = descriptionJson
-                                                        coroutineScope.launch {
-                                                            try {
-                                                                val published = withContext(Dispatchers.IO) {
-                                                                    signalChannel.publishLocalDescription(descriptionJson)
-                                                                }
-                                                                p2pStatus = "SDP опубликован в DHT ($published узлов). Ожидаю собеседника…"
-                                                            } catch (error: Exception) {
-                                                                p2pError = "Не удалось опубликовать DHT-сигнал: " + (error.message ?: "ошибка")
-                                                            }
-                                                        }
+                                                        p2pStatus = "Код прямого соединения готов. Передай его собеседнику."
                                                     }
                                                 }
                                                 override fun onConnectionState(state: String) {
@@ -942,24 +894,14 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                                     }
                                                 }
                                             },
-                                            fallbackRelayClient = FallbackRelayConfigStore(appContext).read()?.let {
-                                                FallbackRelayClient(it.baseUrl, it.bearerToken)
-                                            },
-                                            turnServerConfig = TurnServerConfigStore(appContext).read()
+                                            fallbackRelayClient = null,
+                                            turnServerConfig = null,
+                                            strictServerless = true
                                         )
                                     }
                                     p2pSession?.close()
                                     p2pSession = session
-                                    dhtSignalChannel = DhtSignalingChannel(
-                                        discovery = dhtDiscovery,
-                                        localUserId = userId,
-                                        remoteUserId = contact.nexorId,
-                                        conversationId = activeConversationId,
-                                        localEncryptionIdentity = MessageCryptoIdentityStore(appContext).loadOrCreate(),
-                                        remoteEncryptionPublicKeyJson = contact.encryptionPublicKeyJson,
-                                        localSigningIdentity = MessageSigningIdentityStore(appContext).loadOrCreate(),
-                                        trustedRemoteSigningPublicKeyJson = contact.signingPublicKeyJson
-                                    )
+                                    dhtSignalChannel = null
                                     dhtSignalApplied = false
                                     chatLines = withContext(Dispatchers.IO) {
                                         formatChatHistory(EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId))
@@ -1217,10 +1159,10 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                 turnConfigStore.clear()
                                 turnUsername = ""
                                 turnCredential = ""
-                                turnStatus = "TURN отключён. Используются только STUN и прямой ICE."
+                                turnStatus = "TURN отключён. В строгом режиме остаётся только прямое соединение."
                             } else {
                                 turnConfigStore.save(TurnServerConfig(turnUrl.trim(), turnUsername.trim(), turnCredential))
-                                turnStatus = "TURN сохранён зашифрованно. Переподключись к контакту для применения."
+                                turnStatus = "TURN сохранён зашифрованно, но строгий режим его не применяет."
                             }
                             p2pSession?.close()
                             p2pSession = null
@@ -1264,7 +1206,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     onClick = {
                         try {
                             fallbackRelayConfigStore.save(FallbackRelayConfig(fallbackRelayBaseUrl.trim(), fallbackRelayToken.trim()))
-                            fallbackRelayStatus = "Настройки сохранены зашифрованно. Переподключись к контакту, чтобы применить их."
+                            fallbackRelayStatus = "Настройки сохранены зашифрованно, но строгий режим резервный сервер не использует."
                             p2pSession?.close()
                             p2pSession = null
                             p2pStatus = "Переподключись для применения настроек резервной доставки."
@@ -1303,9 +1245,9 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     Text("• Профиль хранится в зашифрованном виде в приватном хранилище приложения; ключ создаёт Android Keystore.")
                     Text("• Пароль панели администратора хранится как солёный PBKDF2-HMAC-SHA256-верификатор, а не как открытый текст.")
                     Text("• Проверка текста и ссылок выполняется локально эвристиками; она может ошибаться и не является антивирусом.")
-                    Text("• DHT-узел запускается автоматически, использует постоянный ключ устройства, защищённый Android Keystore, и публикует хеш Nexter ID в Kademlia DHT. Для сигналинга используются подписанные IPNS-записи: SDP шифруется публичным ключом проверенного контакта и проверяется его подписью. DHT-провайдеры остаются недоверенными подсказками; публичный каталог и обязательный сервер не используются. Прямое WebRTC-соединение всё ещё зависит от NAT/доступности узлов, а реальная проверка на двух телефонах ещё нужна.")
+                    Text("• В строгом режиме приложение не запускает DHT и не обращается к серверам сигналинга, STUN, TURN или резервного хранения. Offer/answer передаются вручную между контактами. Сообщения остаются в зашифрованной локальной очереди до прямого соединения; доставка подтверждается только квитанцией получателя.")
                     Text("• Небольшие вложения до 96 КБ проходят через тот же зашифрованный конверт. Большие файлы пока не поддерживаются.")
-                    Text("• Уведомления приходят только при активной P2P-сессии; push при закрытом приложении не настроен. TURN fallback тоже ещё не настроен.")
+                    Text("• Уведомления приходят только при активной P2P-сессии; push при закрытом приложении не настроен. В строгом режиме STUN/TURN и резервный сервер намеренно отключены.")
                     Text("• Локальный пароль администратора не защищает сервер и может быть обойдён при модификации приложения или компрометации устройства.")
                     Text("Не отправляй секретные данные через эту тестовую сборку.")
                 }

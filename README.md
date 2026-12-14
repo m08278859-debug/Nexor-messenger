@@ -7,13 +7,11 @@ Android-first peer-to-peer messenger prototype. Current Android app version: **0
 - Native Android app using Kotlin and Jetpack Compose.
 - Local nickname profile and random Nexor ID; optional international phone number can be skipped. If entered, it is stored only inside the encrypted local profile; phone-number discovery, verification, and calling are not implemented yet. No email or Google login.
 - Local profile, trusted contact records, and message history encrypted at rest with Android Keystore-backed AES-GCM keys.
-- HPKE message encryption using X25519 / HKDF-SHA256 / AES-256-GCM, with a separate ECDSA P-256 sender-signing identity.
+- Olm session-based message encryption through the Rust vodozemac JNI bridge, with a separate ECDSA P-256 sender-signing identity; this implementation still needs real two-device testing and an independent security audit.
 - Signed message envelopes binding sender, recipient, conversation, timestamp, message ID, and ciphertext.
-- Nexter ID directory: profile registration with a device-held Android Keystore proof key, public lookup by ID, and shareable invitation pages.
-- Public profile directory returns only nickname, Nexter ID, and public identity keys; private keys remain on the device. Contacts must still compare the complete SHA-256 fingerprint out-of-band before trusting a directory key.
+- Legacy Nexter ID directory and registration code remain in the repository, but the strict serverless chat flow does not start or query that directory. Contacts exchange public identity bundles directly and compare the complete SHA-256 fingerprint out-of-band.
 - Manual contact public-key import, full SHA-256 fingerprint comparison, explicit confirmation for key changes, and a local list of verified contacts.
-- WebRTC reliable/ordered data-channel messaging and a WSS signaling client.
-- A deployed Railway signaling service that forwards WebRTC offer/answer/ICE negotiation only; it is not a message mailbox.
+- WebRTC reliable/ordered data-channel messaging. In strict serverless mode, offer/answer JSON is exchanged manually; legacy WSS signaling client and Railway deployment code remain in the repository but are not used by the chat flow.
 - Signed delivery receipts, encrypted local history, duplicate protection, and retry of unacknowledged outgoing messages.
 - Text chat bubbles, delivery states, and a compact message composer.
 - Small file attachments up to 96 KiB, carried inside the normal signed/encrypted message and saved by the recipient through Android's document picker.
@@ -47,25 +45,24 @@ contact-key verification, replay handling, and real two-device tests pass.
 
 ## Known limitations — not production-ready
 
-- TURN fallback is not configured. Direct P2P connectivity may fail on restrictive NATs or mobile networks.
+- Strict serverless mode intentionally disables STUN and TURN. Direct connections may fail across different networks, carrier NATs, firewalls, or client-isolated Wi-Fi.
 - No successful two-independent-device integration test has been recorded yet. Test on the same Wi-Fi and across different networks before relying on it.
 - Push notifications while the app is closed or the process is stopped are not implemented. Current notifications require an active P2P session.
 - Attachments are limited to 96 KiB; large-file chunking, resumable transfer, previews, and media galleries are not implemented.
-- The ID directory needs a Railway persistent volume mounted at `/app/data` and the `DIRECTORY_STORAGE_READY=true` service variable before public registration is enabled. Without it, directory records can be lost when the service container is replaced. The current Railway production service has no volume attached yet.
-- The directory is a discovery service, not an identity authority. A successful lookup does not prove that the profile belongs to the person you expect; always compare the complete safety fingerprint through a separate trusted channel.
-- There is no offline message mailbox/store-and-forward service. An offline recipient receives a message only after both peers reconnect and the sender retries.
+- Legacy directory deployment still requires its historical Railway persistent-volume configuration, but strict serverless chat does not call that service. The directory code is retained for compatibility and is not part of this mode.
+- There is no offline message mailbox/store-and-forward service. Pending messages remain in the sender's encrypted local outbox and can be retried when both devices are online and directly reachable.
 - The current screen is a prototype chat flow, not yet a full multi-conversation inbox with search, avatars, and profile pages.
-- The active Android message path is still the earlier signed HPKE prototype; the experimental vodozemac Olm/Double Ratchet crate is not yet integrated into the APK. The current message design has not had an independent security audit.
+- The current Olm-based chat path has not had an independent security audit or successful two-physical-device integration test.
 - Local notifications do not mean the app maintains a background connection.
 
 Do not use this prototype for sensitive private conversations or describe it as a production-ready, independently audited E2EE messenger.
 
 ## P2P and privacy model
 
-- Signaling exchanges only WebRTC offer/answer/ICE negotiation data. It must never receive chat plaintext, local message history, or private identity keys.
-- After negotiation, chat payloads travel over the WebRTC data channel; the application-level message envelope is encrypted and signed before transmission.
-- Direct P2P may expose network-address metadata to the other peer. The signaling service can observe connection metadata and timing.
-- TURN fallback is still pending. If added, it should relay encrypted packets only and must not become an offline message store.
+- Offer/answer signaling is exchanged manually between trusted contacts in strict serverless mode. Do not send private keys or message history as part of this exchange.
+- After negotiation, chat payloads travel over the WebRTC data channel using the app's Olm-protected message frames and signed delivery receipts.
+- Direct P2P may expose network-address metadata to the other peer. With host candidates only, connectivity is intentionally limited to directly reachable peers.
+- The LAN NSD helper exists but is not yet wired into automatic session negotiation. Until that is implemented and tested, manual offer/answer exchange remains required.
 - Each device keeps its own encrypted local copy. There is no central conversation-history database.
 
 ## Build
