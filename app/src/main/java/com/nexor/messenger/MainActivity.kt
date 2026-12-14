@@ -247,7 +247,16 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     LaunchedEffect(p2pSession, p2pStatus) {
         val session = p2pSession ?: return@LaunchedEffect
         while (true) {
-            // Do not touch the reserve mailbox while the direct P2P data channel is open.
+            // The local encrypted outbox is authoritative. Retry unacknowledged
+            // messages even while the channel stays open: OPEN is not delivery.
+            try {
+                withContext(Dispatchers.IO) { session.retryPending() }
+            } catch (error: Exception) {
+                p2pError = "Повторная отправка: " + (error.message ?: "временная ошибка")
+            }
+
+            // The reserve mailbox is strictly secondary and is not polled while
+            // the direct data channel is healthy.
             if (p2pStatus != "DATA_CHANNEL_OPEN") {
                 try {
                     withContext(Dispatchers.IO) { session.pollFallbackMailbox() }
