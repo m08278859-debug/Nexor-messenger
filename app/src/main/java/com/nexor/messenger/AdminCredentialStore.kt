@@ -46,6 +46,19 @@ class AdminCredentialStore(context: Context) {
     }
 
     @Synchronized
+    fun matchesConfiguredPassword(password: CharArray): Boolean {
+        try {
+            if (!isConfigured() || password.isEmpty()) return false
+            val salt = Base64.decode(prefs.getString(SALT_KEY, null), Base64.NO_WRAP)
+            val expected = Base64.decode(prefs.getString(HASH_KEY, null), Base64.NO_WRAP)
+            val actual = derive(password, salt)
+            return MessageDigest.isEqual(expected, actual)
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Synchronized
     fun login(password: CharArray): Boolean {
         try {
             require(isConfigured()) { "Сначала создай пароль владельца." }

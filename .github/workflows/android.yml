@@ -2,9 +2,9 @@ name: Android build
 
 on:
   push:
-    branches: [ "main", "feature/e2ee-message-core", "feature/nexter-ui-refresh", "feature/nexter-mesh-discovery", "feature/vodozemac-e2ee-core", "feature/p2p-first-fallback-storage", "feature/strict-serverless-p2p", "feature/p2p-file-transfer-500mb", "feature/audio-calls-optional-phone" ]
+    branches: [ "main", "feature/e2ee-message-core", "feature/nexter-ui-refresh", "feature/nexter-mesh-discovery", "feature/vodozemac-e2ee-core", "feature/p2p-first-fallback-storage", "feature/strict-serverless-p2p", "feature/p2p-file-transfer-500mb", "feature/audio-calls-optional-phone", "feature/admin-moderator-storage-contributions" ]
   pull_request:
-    branches: [ "main", "feature/p2p-first-fallback-storage", "feature/strict-serverless-p2p", "feature/p2p-file-transfer-500mb" ]
+    branches: [ "main", "feature/p2p-first-fallback-storage", "feature/strict-serverless-p2p", "feature/p2p-file-transfer-500mb", "feature/audio-calls-optional-phone" ]
   workflow_dispatch:
 
 jobs:

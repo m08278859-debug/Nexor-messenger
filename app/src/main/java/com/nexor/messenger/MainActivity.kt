@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
                         onSaveProfile = store::save,
                         onResetProfile = store::clear,
                         adminStore = AdminCredentialStore(applicationContext),
+                        moderatorStore = ModeratorCredentialStore(applicationContext),
                         trustedContactStore = TrustedContactStore(applicationContext)
                     )
                 }
@@ -113,6 +114,7 @@ private fun NexorApp(
     onSaveProfile: (UserProfile) -> Unit,
     onResetProfile: () -> Unit,
     adminStore: AdminCredentialStore,
+    moderatorStore: ModeratorCredentialStore,
     trustedContactStore: TrustedContactStore
 ) {
     var nickname by remember { mutableStateOf(initialProfile?.nickname.orEmpty()) }
@@ -175,6 +177,7 @@ private fun NexorApp(
             initialPhoneNumber = initialProfile?.phoneNumber.orEmpty(),
             onSavePhoneNumber = { phone -> onSaveProfile(UserProfile(nickname, userId, phone)) },
             adminStore = adminStore,
+            moderatorStore = moderatorStore,
             trustedContactStore = trustedContactStore,
             initialInviteId = initialInviteId,
             onReset = {
@@ -194,10 +197,12 @@ private fun HomeScreen(
     initialPhoneNumber: String,
     onSavePhoneNumber: (String?) -> Unit,
     adminStore: AdminCredentialStore,
+    moderatorStore: ModeratorCredentialStore,
     trustedContactStore: TrustedContactStore,
     initialInviteId: String,
     onReset: () -> Unit
 ) {
+    val appContext = LocalContext.current.applicationContext
     var selectedTab by remember { mutableIntStateOf(0) }
     var contactIdInput by remember { mutableStateOf(initialInviteId) }
     var contactLookupMessage by remember { mutableStateOf(if (initialInviteId.isNotBlank()) "Приглашение получено от Nexter ID: $initialInviteId" else "") }
@@ -208,6 +213,20 @@ private fun HomeScreen(
     var adminConfigured by remember { mutableStateOf(adminStore.isConfigured()) }
     var adminError by remember { mutableStateOf("") }
     var adminUnlocked by remember { mutableStateOf(false) }
+    var moderatorDialog by remember { mutableStateOf(false) }
+    var moderatorSetupDialog by remember { mutableStateOf(false) }
+    var moderatorPasswordChange by remember { mutableStateOf(false) }
+    var moderatorPassword by remember { mutableStateOf("") }
+    var moderatorConfirmPassword by remember { mutableStateOf("") }
+    var moderatorConfigured by remember { mutableStateOf(moderatorStore.isConfigured()) }
+    var moderatorUnlocked by remember { mutableStateOf(false) }
+    var moderatorError by remember { mutableStateOf("") }
+    val contributionStore = remember(appContext) { StorageContributionStore(appContext) }
+    val savedContribution = remember(appContext) { contributionStore.read() }
+    var contributionGb by remember { mutableStateOf(if (savedContribution.gigabytes > 0) savedContribution.gigabytes.toString() else "5") }
+    var contributionEnabled by remember { mutableStateOf(savedContribution.enabled) }
+    var contributionNodeId by remember { mutableStateOf(savedContribution.nodeId.orEmpty()) }
+    var contributionStatus by remember { mutableStateOf(if (savedContribution.enabled) "Пожертвование сохранено на устройстве; сетевой узел ещё не запущен." else "Память не предоставляется.") }
     var safetyDraft by remember { mutableStateOf("") }
     var safetyReport by remember { mutableStateOf<List<String>?>(null) }
     var transparencyExpanded by remember { mutableStateOf(false) }
@@ -247,7 +266,6 @@ private fun HomeScreen(
     var remoteVideoReady by remember { mutableStateOf(false) }
     var videoCallStatus by remember { mutableStateOf("Видеозвонок не активен.") }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    val appContext = LocalContext.current.applicationContext
     val fileTransferReceiver = remember(appContext) { P2PFileTransferReceiver(File(appContext.filesDir, "received_files")) }
     val fallbackRelayConfigStore = remember(appContext) { FallbackRelayConfigStore(appContext) }
     val savedFallbackRelayConfig = remember(appContext) { fallbackRelayConfigStore.read() }
@@ -504,6 +522,155 @@ private fun HomeScreen(
         }
         if (selectedTab == 2) {
         Button(onClick = { adminDialog = true; adminPassword = ""; adminConfirmPassword = ""; adminError = "" }, modifier = Modifier.fillMaxWidth()) { Text("Панель администратора") }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = { moderatorDialog = true; moderatorPassword = ""; moderatorError = "" },
+            enabled = moderatorConfigured,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Панель модератора") }
+        if (moderatorSetupDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    moderatorSetupDialog = false
+                    adminDialog = true
+                    moderatorPassword = ""
+                    moderatorConfirmPassword = ""
+                },
+                title = { Text(if (moderatorPasswordChange) "Сменить пароль модератора" else "Создать пароль модератора") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (moderatorPasswordChange) "Администратор меняет отдельный локальный пароль модератора. Старый пароль после сохранения перестанет подходить. Минимум 12 символов." else "Этот пароль отдельный от пароля администратора. Минимум 12 символов. Пароль проверяется локально на этом устройстве.")
+                        OutlinedTextField(
+                            value = moderatorPassword,
+                            onValueChange = { moderatorPassword = it.take(256) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Пароль модератора") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = moderatorConfirmPassword,
+                            onValueChange = { moderatorConfirmPassword = it.take(256) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Повтори пароль") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true
+                        )
+                        if (moderatorError.isNotBlank()) Text(moderatorError, color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val candidate = moderatorPassword.toCharArray()
+                            val confirmation = moderatorConfirmPassword.toCharArray()
+                            moderatorPassword = ""
+                            moderatorConfirmPassword = ""
+                            coroutineScope.launch {
+                                try {
+                                    val matchesAdmin = withContext(Dispatchers.IO) {
+                                        adminStore.matchesConfiguredPassword(candidate.copyOf())
+                                    }
+                                    require(!matchesAdmin) { "Пароль модератора должен отличаться от пароля администратора." }
+                                    withContext(Dispatchers.IO) {
+                                        if (moderatorPasswordChange) moderatorStore.replace(candidate, confirmation)
+                                        else moderatorStore.setup(candidate, confirmation)
+                                    }
+                                    moderatorConfigured = true
+                                    moderatorUnlocked = false
+                                    moderatorPasswordChange = false
+                                    moderatorSetupDialog = false
+                                    adminDialog = true
+                                    moderatorError = ""
+                                } catch (error: Exception) {
+                                    moderatorError = error.message ?: "Не удалось создать пароль модератора."
+                                } finally {
+                                    candidate.fill('\u0000')
+                                    confirmation.fill('\u0000')
+                                }
+                            }
+                        },
+                        enabled = moderatorPassword.length >= 12 && moderatorPassword == moderatorConfirmPassword
+                    ) { Text(if (moderatorPasswordChange) "Сменить пароль" else "Создать") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { moderatorSetupDialog = false; moderatorPasswordChange = false; adminDialog = true; moderatorPassword = ""; moderatorConfirmPassword = "" }) { Text("Отмена") }
+                }
+            )
+        }
+        if (moderatorDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    moderatorDialog = false
+                    moderatorPassword = ""
+                    if (moderatorUnlocked) moderatorStore.clearSession()
+                    moderatorUnlocked = false
+                },
+                title = { Text(if (moderatorUnlocked) "Панель модератора" else "Вход модератора") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (moderatorUnlocked) {
+                            Text("Ограниченные права модератора. Нет доступа к настройкам владельца и управлению паролями.")
+                            Text("Состояние пожертвования: " + if (contributionEnabled) "$contributionGb ГБ заявлено" else "выключено")
+                            Text("Сетевой узел: не активен — служба хранения ещё не развёрнута.")
+                            OutlinedButton(
+                                onClick = {
+                                    coroutineScope.launch {
+                                        try {
+                                            val state = withContext(Dispatchers.IO) { contributionStore.disable() }
+                                            contributionEnabled = state.enabled
+                                            contributionStatus = "Пожертвование отключено на этом устройстве."
+                                        } catch (error: Exception) {
+                                            moderatorError = error.message ?: "Не удалось отключить пожертвование."
+                                        }
+                                    }
+                                },
+                                enabled = contributionEnabled,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Приостановить пожертвование этого устройства") }
+                        } else {
+                            Text("Введи отдельный пароль модератора. Если пароля ещё нет, попроси администратора создать его.")
+                            OutlinedTextField(
+                                value = moderatorPassword,
+                                onValueChange = { moderatorPassword = it.take(256) },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Пароль модератора") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true
+                            )
+                        }
+                        if (moderatorError.isNotBlank()) Text(moderatorError, color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                confirmButton = {
+                    if (moderatorUnlocked) {
+                        TextButton(onClick = { moderatorStore.clearSession(); moderatorUnlocked = false; moderatorDialog = false }) { Text("Закрыть") }
+                    } else {
+                        TextButton(
+                            onClick = {
+                                val candidate = moderatorPassword.toCharArray()
+                                moderatorPassword = ""
+                                coroutineScope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) { moderatorStore.login(candidate) }
+                                        moderatorUnlocked = true
+                                        moderatorError = ""
+                                    } catch (error: Exception) {
+                                        moderatorError = error.message ?: "Не удалось войти."
+                                    } finally {
+                                        candidate.fill('\u0000')
+                                    }
+                                }
+                            },
+                            enabled = moderatorPassword.length >= 12
+                        ) { Text("Войти") }
+                    }
+                },
+                dismissButton = {
+                    if (!moderatorUnlocked) TextButton(onClick = { moderatorDialog = false; moderatorPassword = "" }) { Text("Отмена") }
+                }
+            )
+        }
         if (adminDialog) {
             AlertDialog(
                 onDismissRequest = {
@@ -511,6 +678,7 @@ private fun HomeScreen(
                     adminPassword = ""
                     adminConfirmPassword = ""
                     if (adminUnlocked) adminStore.clearSession()
+                    adminUnlocked = false
                 },
                 title = { Text(if (adminUnlocked) "Панель администратора" else if (adminConfigured) "Вход владельца" else "Создание пароля владельца") },
                 text = {
@@ -527,6 +695,26 @@ private fun HomeScreen(
                                 Spacer(Modifier.height(8.dp))
                                 OutlinedTextField(value = adminConfirmPassword, onValueChange = { adminConfirmPassword = it.take(256) }, modifier = Modifier.fillMaxWidth(), label = { Text("Повтори пароль") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
                             }
+                        }
+                        if (adminUnlocked) {
+                            Spacer(Modifier.height(12.dp))
+                            Text("Управление доступом", fontWeight = FontWeight.SemiBold)
+                            Text(if (moderatorConfigured) "Отдельный пароль модератора уже настроен." else "Создай отдельный пароль модератора. Он не совпадает с паролем администратора.")
+                            OutlinedButton(
+                                onClick = {
+                                    moderatorPassword = ""
+                                    moderatorConfirmPassword = ""
+                                    moderatorError = ""
+                                    moderatorPasswordChange = moderatorConfigured
+                                    adminDialog = false
+                                    moderatorSetupDialog = true
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (moderatorConfigured) "Сменить пароль модератора" else "Создать пароль модератора") }
+                            Spacer(Modifier.height(8.dp))
+                            Text("Состояние памяти: " + if (contributionEnabled) "$contributionGb ГБ заявлено, узел пока не подключён" else "пожертвований с этого устройства нет")
+                            Text("ID узла: " + contributionNodeId.ifBlank { "ещё не создан" }, fontSize = 11.sp)
+                            Text("Администратор управляет только настройками этого устройства. Для глобального управления аккаунтами нужен развёрнутый сервер авторизации.")
                         }
                         if (adminError.isNotBlank()) Text(adminError, color = MaterialTheme.colorScheme.error)
                     }
@@ -561,6 +749,61 @@ private fun HomeScreen(
                 },
                 dismissButton = { if (!adminUnlocked) TextButton(onClick = { adminDialog = false; adminPassword = ""; adminConfirmPassword = "" }) { Text("Отмена") } }
             )
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Пожертвовать память Nexor", fontWeight = FontWeight.SemiBold)
+                Text("Выбери объём свободного места, который ты готов предоставить мессенджеру. Это добровольно; участие можно отключить.")
+                OutlinedTextField(
+                    value = contributionGb,
+                    onValueChange = { contributionGb = it.filter { ch -> ch.isDigit() }.take(4) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Объём, ГБ") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+                Text("Свободно сейчас: примерно ${contributionStore.availableGiB()} ГБ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Button(
+                    onClick = {
+                        val amount = contributionGb.toIntOrNull()
+                        if (amount == null || amount <= 0) {
+                            contributionStatus = "Укажи положительное количество гигабайтов."
+                        } else {
+                            coroutineScope.launch {
+                                try {
+                                    val state = withContext(Dispatchers.IO) { contributionStore.enable(amount) }
+                                    contributionEnabled = state.enabled
+                                    contributionGb = state.gigabytes.toString()
+                                    contributionNodeId = state.nodeId.orEmpty()
+                                    contributionStatus = "Заявка на ${state.gigabytes} ГБ сохранена. Отдельный узел зарегистрирован локально, но ещё не подключён к сети."
+                                } catch (error: Exception) {
+                                    contributionStatus = error.message ?: "Не удалось сохранить пожертвование."
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (contributionEnabled) "Обновить объём" else "Подтвердить пожертвование") }
+                OutlinedButton(
+                    onClick = {
+                        coroutineScope.launch {
+                            try {
+                                val state = withContext(Dispatchers.IO) { contributionStore.disable() }
+                                contributionEnabled = state.enabled
+                                contributionStatus = "Пожертвование отключено. Файлы пользователя не затрагиваются."
+                            } catch (error: Exception) {
+                                contributionStatus = error.message ?: "Не удалось отключить пожертвование."
+                            }
+                        }
+                    },
+                    enabled = contributionEnabled,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Отозвать пожертвование") }
+                Text(contributionStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                if (contributionNodeId.isNotBlank()) Text("ID узла: $contributionNodeId", fontSize = 10.sp)
+                Text("Важно: сейчас сохраняется только твоё согласие и выбранный объём. Реальное хранение на телефонах, сетевое распределение и автоматический запуск узлов ещё не реализованы. Пока приложение не занимает выбранное место и не передаёт файлы.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+            }
         }
         Spacer(Modifier.height(20.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
