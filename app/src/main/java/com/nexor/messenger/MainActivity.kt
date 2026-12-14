@@ -286,6 +286,8 @@ private fun HomeScreen(
     var fallbackRelayBaseUrl by remember { mutableStateOf(savedFallbackRelayConfig?.baseUrl.orEmpty()) }
     var fallbackRelayToken by remember { mutableStateOf(savedFallbackRelayConfig?.bearerToken.orEmpty()) }
     var fallbackRelayStatus by remember { mutableStateOf(if (savedFallbackRelayConfig != null) "Настройки сохранены в зашифрованном виде на этом устройстве." else "Резервная доставка не настроена.") }
+    var storagePoolStats by remember { mutableStateOf<StorageCoordinatorStats?>(null) }
+    var storagePoolStatsStatus by remember { mutableStateOf("Статистика ещё не загружена.") }
     val turnConfigStore = remember(appContext) { TurnServerConfigStore(appContext) }
     val savedTurnConfig = remember(appContext) { turnConfigStore.read() }
     var turnUrl by remember { mutableStateOf(savedTurnConfig?.url.orEmpty()) }
@@ -345,6 +347,19 @@ private fun HomeScreen(
         }
     }
     val coroutineScope = rememberCoroutineScope()
+    val refreshStoragePoolStats: () -> Unit = {
+        coroutineScope.launch {
+            try {
+                val config = withContext(Dispatchers.IO) { fallbackRelayConfigStore.read() }
+                    ?: throw IllegalStateException("Сначала настрой HTTPS-адрес координатора и токен аккаунта в настройках.")
+                val stats = withContext(Dispatchers.IO) { StorageCoordinatorClient(config).fetchStats() }
+                storagePoolStats = stats
+                storagePoolStatsStatus = "Данные координатора обновлены."
+            } catch (error: Exception) {
+                storagePoolStatsStatus = error.message ?: "Не удалось загрузить статистику."
+            }
+        }
+    }
     val applyStorageContribution: (Double, StorageContributorRole) -> Unit = { amount, role ->
         coroutineScope.launch {
             try {
@@ -727,6 +742,15 @@ private fun HomeScreen(
                             Text("Ограниченные права модератора. Нет доступа к настройкам владельца и управлению паролями.")
                             Text("Состояние пожертвования: " + if (contributionEnabled) "$contributionGb ГБ заявлено" else "выключено")
                             Text(if (nodeRunning) "Локальный узел хранения активен." else "Локальный узел хранения сейчас остановлен.")
+                            Text("Пул серверов Nexor", fontWeight = FontWeight.SemiBold)
+                            Button(onClick = refreshStoragePoolStats, modifier = Modifier.fillMaxWidth()) { Text("Обновить статистику серверов") }
+                            storagePoolStats?.let { stats ->
+                                Text("Всего зарегистрировано: ${stats.totalNodes}")
+                                Text("Онлайн: ${stats.onlineNodes} · Офлайн: ${stats.offlineNodes}")
+                                Text("Выделено: ${"%.2f".format(java.util.Locale.US, stats.totalQuotaBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ")
+                                Text("Занято: ${"%.2f".format(java.util.Locale.US, stats.usedBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ")
+                            }
+                            Text(storagePoolStatsStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                             Text("Модератор может добровольно выделить больше 1 ГиБ. Доступный предел рассчитывается по свободной памяти; Nexor оставляет минимум 1 ГиБ свободным телефону.")
                             OutlinedTextField(
                                 value = contributionGb,
@@ -853,6 +877,15 @@ private fun HomeScreen(
                             Spacer(Modifier.height(8.dp))
                             Text("Состояние памяти: " + if (contributionEnabled) "$contributionGb ГиБ выделено" else "узел не включён")
                             Text("ID узла: " + contributionNodeId.ifBlank { "ещё не создан" }, fontSize = 11.sp)
+                            Text("Общий пул серверов Nexor", fontWeight = FontWeight.SemiBold)
+                            Button(onClick = refreshStoragePoolStats, modifier = Modifier.fillMaxWidth()) { Text("Обновить статистику серверов") }
+                            storagePoolStats?.let { stats ->
+                                Text("Всего зарегистрировано: ${stats.totalNodes}")
+                                Text("Онлайн: ${stats.onlineNodes} · Офлайн: ${stats.offlineNodes}")
+                                Text("Общая квота: ${"%.2f".format(java.util.Locale.US, stats.totalQuotaBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ")
+                                Text("Используется: ${"%.2f".format(java.util.Locale.US, stats.usedBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ")
+                            }
+                            Text(storagePoolStatsStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                             Text("Администратор может добровольно выбрать любой объём от 1 ГиБ в пределах свободного места. Приложение оставляет минимум 1 ГиБ свободным телефону.")
                             OutlinedTextField(
                                 value = contributionGb,
