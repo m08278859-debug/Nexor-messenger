@@ -73,7 +73,7 @@ export function createStorageNodeRegistry({ pool, roles = new Map(), now = () =>
     const tokenHash = createHash("sha256").update(token).digest("hex");
     const result = await pool.query(
       `UPDATE storage_nodes SET used_bytes=$3,enabled=$4,last_heartbeat_at=to_timestamp($5 / 1000.0),updated_at=NOW()
-       WHERE node_id=$1 AND node_token_hash=$2 AND used_bytes <= quota_bytes
+       WHERE node_id=$1 AND node_token_hash=$2 AND $3 <= quota_bytes
        RETURNING node_id,role,quota_bytes,used_bytes,enabled,last_heartbeat_at`,
       [nodeId, tokenHash, usedBytes, enabled, now()]
     );
