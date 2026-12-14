@@ -59,3 +59,20 @@ Never put B2 credentials or bearer tokens in Android source, Git, screenshots, o
 - Quotas are ceilings, not preallocation: the app does not fill storage with random data. Real blocks consume space only when a future connected delivery flow places them on a node. Existing personal files are not scanned or shared.
 - Important: current admin/moderator passwords are device-local. They are not yet verified by a trusted server, so a coordinator must never accept client-supplied elevated-role claims as authority.
 - The planner is not yet connected to PostgreSQL node registration, Android heartbeat/task polling, transactional reservations, or message delivery. The local phone nodes still do not form a live shared network.
+
+
+## Community phone storage transfer protocol
+
+The coordinator now exposes a task-based, outbound-polling transfer path for opted-in Android storage nodes. Nodes do not need inbound internet access or port forwarding: each phone polls the HTTPS coordinator and executes authenticated tasks against its app-private encrypted-block directory.
+
+- `POST /v1/storage/objects` — sender submits an already-encrypted message envelope. The coordinator reserves online community capacity, splits ciphertext into blocks no larger than 1 MiB, and queues upload tasks across selected nodes.
+- `POST /v1/storage/nodes/tasks/claim` — a node authenticates with its node-only token and claims one leased task.
+- `POST /v1/storage/nodes/tasks/{taskId}/complete` — node reports a completed put/get/delete operation. Downloaded blocks are hash-checked before reassembly.
+- `GET /v1/storage/mailbox` — recipient lists ready encrypted objects.
+- `GET /v1/storage/objects/{id}` — recipient requests retrieval; coordinator queues block-read tasks on the selected nodes.
+- `GET /v1/storage/objects/{id}/download` — returns the reassembled ciphertext only after every block has been retrieved and the full-object hash matches.
+- `POST /v1/storage/objects/{id}/ack` — recipient confirms local persistence with the matching hash; coordinator then queues deletion tasks and releases the reservation after all nodes confirm deletion.
+
+Node task leases expire after 90 seconds and can be claimed again after transient disconnection. Nodes poll approximately every five seconds and send heartbeats every 30 seconds. Node-to-coordinator traffic requires HTTPS; node bearer tokens are stored using Android Keystore. The coordinator sees opaque ciphertext, not message plaintext.
+
+This is a first working transfer protocol, not a claim of production-grade availability: there is not yet multi-replica durability or automatic reconstruction after a node permanently loses its local block. If a node disappears permanently, a message may remain unavailable until that node returns. The coordinator and PostgreSQL still need to be deployed and configured, and the complete flow still needs testing with two or more physical Android devices.
