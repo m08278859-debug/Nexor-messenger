@@ -33,8 +33,8 @@ class StorageContributionStore(context: Context) {
         val role = runCatching {
             StorageContributorRole.valueOf(prefs.getString(ROLE, StorageContributorRole.USER.name)!!)
         }.getOrDefault(StorageContributorRole.USER)
-        // Old contributions without a verified elevated role are normalized to the
-        // ordinary-user ceiling. This migration never silently grants extra quota.
+        // Old contributions without an explicit local elevated-role setting are
+        // normalized to the ordinary-user ceiling. This is not server-side role proof.
         val gigabytes = if (enabled && role == StorageContributorRole.USER && storedGigabytes > 0.0) {
             REQUIRED_GIB
         } else storedGigabytes
