@@ -41,6 +41,9 @@ Never put B2 credentials or bearer tokens in Android source, Git, screenshots, o
 ## Community storage node placement (planner stage)
 
 - `src/storage-node-pool.mjs` contains a deterministic placement planner for explicitly opted-in nodes.
-- It accepts only online nodes with a fresh heartbeat (90-second lease), validates a 1–5 GiB quota per node, prefers lower-utilization nodes, and can split one ciphertext payload across multiple nodes when required.
+- It accepts only explicitly opted-in online nodes with a fresh heartbeat (90-second lease). Ordinary users must advertise exactly 1 GiB; trusted admin/moderator records may advertise larger quotas without a fixed app-level maximum.
 - It returns no partial placement when total free capacity is insufficient; the caller must reserve all selected capacity transactionally before accepting an upload.
-- This planner is covered by unit tests. It is not yet connected to PostgreSQL node registration, Android heartbeat/task polling, or the message-delivery path. Therefore it does not yet create a live community storage network.
+- The planner prefers lower-utilization nodes, can split one ciphertext payload across multiple nodes, and refuses partial placement when total free capacity is insufficient. Unit tests cover exact ordinary-user quota, larger elevated quotas, stale/offline/opted-out nodes, and capacity exhaustion.
+- Android now stores the selected local contribution role and quota. Ordinary users are fixed at exactly 1 GiB. Admin/moderator panels can request a larger quota, but only up to the device's currently free space minus a 1 GiB safety reserve.
+- Important: current admin/moderator passwords are device-local. They are not yet verified by a trusted server, so a coordinator must never accept client-supplied elevated-role claims as authority.
+- The planner is not yet connected to PostgreSQL node registration, Android heartbeat/task polling, transactional reservations, or message delivery. The local phone nodes still do not form a live shared network.
