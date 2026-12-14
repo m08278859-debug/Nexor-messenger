@@ -1069,6 +1069,67 @@ private fun HomeScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Выключить микрофон") }
                     Text(audioCallStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                    OutlinedButton(
+                        onClick = {
+                            if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                videoPrepared = p2pSession?.prepareVideoCall() == true
+                                videoCameraEnabled = videoPrepared
+                                videoCallStatus = if (videoPrepared) "Камера готова. Подготовь микрофон и создай видео-предложение." else "Не удалось подготовить камеру."
+                            } else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (videoPrepared) "Камера подготовлена" else "Разрешить камеру для видеозвонка") }
+                    Button(
+                        onClick = {
+                            val started = p2pSession?.startVideoCall() == true
+                            videoCallStatus = if (started) "Создано SDP-предложение с аудио и видео. Передай его собеседнику." else "Сначала подготовь камеру."
+                        },
+                        enabled = videoPrepared && audioPrepared && p2pStatus == "DATA_CHANNEL_OPEN",
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Начать видеозвонок / создать offer") }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                videoCameraEnabled = !videoCameraEnabled
+                                p2pSession?.setCameraEnabled(videoCameraEnabled)
+                            },
+                            enabled = videoPrepared,
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (videoCameraEnabled) "Выключить камеру" else "Включить камеру") }
+                        OutlinedButton(
+                            onClick = {
+                                val switched = p2pSession?.switchCamera() == true
+                                videoCallStatus = if (switched) "Переключение камеры запрошено." else "Не удалось переключить камеру."
+                            },
+                            enabled = videoPrepared,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Сменить камеру") }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            p2pSession?.stopVideoCall()
+                            videoPrepared = false
+                            remoteVideoReady = false
+                            videoCallStatus = "Видеокамера выключена."
+                        },
+                        enabled = videoPrepared,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Завершить видеопередачу") }
+                    if (videoPrepared || remoteVideoReady) {
+                        Text("Видео собеседника", fontWeight = FontWeight.SemiBold)
+                        AndroidView(
+                            factory = { context -> p2pSession!!.createVideoRenderer(context, false) },
+                            modifier = Modifier.fillMaxWidth().height(220.dp)
+                        )
+                        if (videoPrepared) {
+                            Text("Твоё изображение", fontWeight = FontWeight.SemiBold)
+                            AndroidView(
+                                factory = { context -> p2pSession!!.createVideoRenderer(context, true) },
+                                modifier = Modifier.fillMaxWidth().height(140.dp)
+                            )
+                        }
+                    }
+                    Text(videoCallStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                     if (localPeerDescription.isNotBlank()) {
                         Text("Твой код подключения (скопируй и отправь собеседнику):", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         SelectionContainer { Text(localPeerDescription, fontSize = 10.sp, color = MaterialTheme.colorScheme.primary) }
