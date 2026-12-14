@@ -54,7 +54,7 @@ class AdminCredentialStore(context: Context) {
             val actual = derive(password, salt)
             return MessageDigest.isEqual(expected, actual)
         } finally {
-            password.fill('\\u0000')
+            password.fill('\u0000')
         }
     }
 
