@@ -244,13 +244,16 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         }
     }
 
-    LaunchedEffect(p2pSession) {
+    LaunchedEffect(p2pSession, p2pStatus) {
         val session = p2pSession ?: return@LaunchedEffect
         while (true) {
-            try {
-                withContext(Dispatchers.IO) { session.pollFallbackMailbox() }
-            } catch (error: Exception) {
-                p2pError = "Резервная доставка: " + (error.message ?: "временная ошибка")
+            // Do not touch the reserve mailbox while the direct P2P data channel is open.
+            if (p2pStatus != "DATA_CHANNEL_OPEN") {
+                try {
+                    withContext(Dispatchers.IO) { session.pollFallbackMailbox() }
+                } catch (error: Exception) {
+                    p2pError = "Резервная доставка: " + (error.message ?: "временная ошибка")
+                }
             }
             delay(15_000)
         }
