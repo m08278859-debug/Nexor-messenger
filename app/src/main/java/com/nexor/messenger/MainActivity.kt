@@ -525,7 +525,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             Column(Modifier.padding(18.dp)) {
                 Text("Мой ключевой набор", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
-                Text("Создай публичный набор устройства. Он включает ключи профиля и предварительный ключ Olm; приватные ключи не экспортируются. Переписка пока ещё не переведена полностью на Olm.")
+                Text("Создай публичный набор устройства. Он включает ключи профиля и предварительный ключ Olm; приватные ключи не экспортируются. После проверки отпечатка переписка использует Olm ratchet поверх P2P-соединения.")
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = {
