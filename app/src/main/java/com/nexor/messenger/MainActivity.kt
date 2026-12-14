@@ -953,6 +953,12 @@ private fun HomeScreen(
                                                         }
                                                     }
                                                 }
+                                                override fun onAudioCallEnded() {
+                                                    mainHandler.post {
+                                                        audioPrepared = false
+                                                        audioCallStatus = "Собеседник завершил аудиозвонок."
+                                                    }
+                                                }
                                                 override fun onFileTransferPayload(frame: String) {
                                                     try {
                                                         val completed = fileTransferReceiver.accept(frame)
@@ -1022,13 +1028,14 @@ private fun HomeScreen(
                             val started = p2pSession?.startAudioCall() == true
                             audioCallStatus = if (started) "Создано новое SDP-предложение с аудио. Передай его собеседнику." else "Сначала подготовь микрофон."
                         },
-                        enabled = audioPrepared,
+                        enabled = audioPrepared && p2pStatus == "DATA_CHANNEL_OPEN",
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Начать аудиозвонок / создать offer") }
                     OutlinedButton(
                         onClick = {
-                            p2pSession?.endAudioCall()
-                            audioCallStatus = "Микрофон выключен. Для завершения звонка собеседник тоже должен отключить свой микрофон."
+                            val notified = p2pSession?.endAudioCall() == true
+                            audioPrepared = false
+                            audioCallStatus = if (notified) "Запрос завершения звонка отправлен собеседнику." else "Микрофон выключен локально, но уведомить собеседника не удалось."
                         },
                         enabled = audioPrepared,
                         modifier = Modifier.fillMaxWidth()
