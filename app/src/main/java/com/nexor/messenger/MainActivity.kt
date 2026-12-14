@@ -541,21 +541,37 @@ private fun HomeScreen(
         Column(Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
             Text("NEXOR · УЗЕЛ ХРАНЕНИЯ", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(16.dp))
-            Text("Пожалуйста, выделите 1 ГБ памяти для улучшения серверов Nexor. Это обязательное условие доступа к чатам.", fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Text(
+                if (contributionRole == StorageContributorRole.USER) "Пожалуйста, выделите 1 ГБ памяти для улучшения серверов Nexor. Это обязательное условие доступа к чатам."
+                else "Ваш узел хранения Nexor остановлен. Запустите его снова, чтобы продолжить работу.",
+                fontSize = 23.sp,
+                fontWeight = FontWeight.Bold
+            )
             Spacer(Modifier.height(10.dp))
-            Text("После подтверждения Nexor выделит под узел ровно 1 ГиБ. Это верхний предел обычного пользователя в этой версии. Память будет заполняться только реальными зашифрованными блоками сообщений, когда получатель не в сети, а не случайными файлами. Когда получатель подключится и подтвердит сохранение сообщения, временная копия удалится. Личные фотографии и загрузки не читаются. Приложение оставляет минимум 1 ГиБ свободным для работы телефона.")
+            Text(
+                (if (contributionRole == StorageContributorRole.USER) "После подтверждения Nexor выделит под узел ровно 1 ГиБ. Это верхний предел обычного пользователя в этой версии."
+                else "Сохранённая квота вашего узла: $contributionGb ГиБ. Администратор и модератор могут добровольно выбрать больше, в пределах свободной памяти устройства.") +
+                    " Память заполняется только реальными зашифрованными блоками сообщений, когда получатель не в сети, а не случайными файлами. После подключения получателя и подтверждения сохранения временная копия удаляется. Личные фотографии и загрузки не читаются. Nexor оставляет минимум 1 ГиБ свободным для телефона."
+            )
             Spacer(Modifier.height(10.dp))
             Text("Важно: общий координатор и автоматическая передача блоков между телефонами ещё не подключены. Поэтому сейчас узел не может автоматически хранить сообщения для всех пользователей Nexor.", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
             Spacer(Modifier.height(16.dp))
             Text("Свободно на устройстве: ${"%.2f".format(java.util.Locale.US, contributionStore.availableGiB())} ГБ", fontSize = 13.sp)
-            Text("Ваш вклад: ровно 1 ГиБ (больше в этой версии выбрать нельзя).", fontWeight = FontWeight.SemiBold)
+            Text(
+                if (contributionRole == StorageContributorRole.USER) "Ваш вклад: ровно 1 ГиБ."
+                else "Квота узла: $contributionGb ГиБ (роль ${contributionRole.name.lowercase()}).",
+                fontWeight = FontWeight.SemiBold
+            )
             Spacer(Modifier.height(12.dp))
             Button(
                 onClick = {
                     if (contributionStore.maxSafeContributionGiB() < 1.0) {
                         contributionStatus = "Недостаточно свободного места. Nexor оставляет минимум 1 ГиБ свободным для телефона."
                     } else {
-                        applyStorageContribution(1.0, StorageContributorRole.USER)
+                        val role = contributionRole
+                        val amount = if (role == StorageContributorRole.USER) 1.0
+                            else contributionGb.replace(',', '.').toDoubleOrNull() ?: 1.0
+                        applyStorageContribution(amount, role)
                     }
                 },
                 enabled = !nodeRunning,
