@@ -218,6 +218,11 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var attachmentToSave by remember { mutableStateOf<ChatAttachment?>(null) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val appContext = LocalContext.current.applicationContext
+    val fallbackRelayConfigStore = remember(appContext) { FallbackRelayConfigStore(appContext) }
+    val savedFallbackRelayConfig = remember(appContext) { fallbackRelayConfigStore.read() }
+    var fallbackRelayBaseUrl by remember { mutableStateOf(savedFallbackRelayConfig?.baseUrl.orEmpty()) }
+    var fallbackRelayToken by remember { mutableStateOf(savedFallbackRelayConfig?.bearerToken.orEmpty()) }
+    var fallbackRelayStatus by remember { mutableStateOf(if (savedFallbackRelayConfig != null) "Настройки сохранены в зашифрованном виде на этом устройстве." else "Резервная доставка не настроена.") }
     val dhtDiscovery = remember(appContext) { DhtPeerDiscovery(appContext) }
     var dhtStatus by remember { mutableStateOf("Запуск DHT-узла…") }
     var dhtSearchStatus by remember { mutableStateOf("") }
@@ -236,6 +241,18 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     DisposableEffect(dhtDiscovery) {
         onDispose {
             Thread({ dhtDiscovery.close() }, "Nexor-DHT-stop").start()
+        }
+    }
+
+    LaunchedEffect(p2pSession) {
+        val session = p2pSession ?: return@LaunchedEffect
+        while (true) {
+            try {
+                withContext(Dispatchers.IO) { session.pollFallbackMailbox() }
+            } catch (error: Exception) {
+                p2pError = "Резервная доставка: " + (error.message ?: "временная ошибка")
+            }
+            delay(15_000)
         }
     }
 
@@ -891,6 +908,9 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                                         }
                                                     }
                                                 }
+                                            },
+                                            fallbackRelayClient = FallbackRelayConfigStore(appContext).read()?.let {
+                                                FallbackRelayClient(it.baseUrl, it.bearerToken)
                                             }
                                         )
                                     }
@@ -1122,6 +1142,60 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 }
                 Spacer(Modifier.height(6.dp))
                 Text("Проверка эвристическая: возможны пропуски и ложные срабатывания. Это не антивирус и не отправка сообщения.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("Резервная доставка при сбое P2P", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("Обычно сообщения идут напрямую через P2P. Этот адрес используется только как временная очередь, когда P2P-канал не принимает зашифрованное сообщение.")
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = fallbackRelayBaseUrl,
+                    onValueChange = { fallbackRelayBaseUrl = it.take(512) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("HTTPS-адрес резервного сервиса") },
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = fallbackRelayToken,
+                    onValueChange = { fallbackRelayToken = it.take(512) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Персональный токен этого Nexor ID") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        try {
+                            fallbackRelayConfigStore.save(FallbackRelayConfig(fallbackRelayBaseUrl.trim(), fallbackRelayToken.trim()))
+                            fallbackRelayStatus = "Настройки сохранены зашифрованно. Переподключись к контакту, чтобы применить их."
+                            p2pSession?.close()
+                            p2pSession = null
+                            p2pStatus = "Переподключись для применения настроек резервной доставки."
+                        } catch (error: Exception) {
+                            fallbackRelayStatus = error.message ?: "Не удалось сохранить настройки."
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Сохранить резервные настройки") }
+                OutlinedButton(
+                    onClick = {
+                        fallbackRelayConfigStore.clear()
+                        fallbackRelayBaseUrl = ""
+                        fallbackRelayToken = ""
+                        fallbackRelayStatus = "Резервная доставка отключена."
+                        p2pSession?.close()
+                        p2pSession = null
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Отключить резервную доставку") }
+                Text(fallbackRelayStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                Spacer(Modifier.height(4.dp))
+                Text("Пока сервер не размещён и личные токены не выданы, функция не активна. Токен хранится с шифрованием Android Keystore; не отправляй его никому.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
             }
         }
         Spacer(Modifier.height(16.dp))
