@@ -1,0 +1,116 @@
+package com.nexor.messenger
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+
+/** User-started foreground service hosting this phone's local-network storage node. */
+class StorageNodeService : Service() {
+    @Volatile private var nodeServer: StorageNodeServer? = null
+    private val runtime by lazy { StorageNodeRuntimeStore(applicationContext) }
+
+    override fun onCreate() {
+        super.onCreate()
+        createChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopNode()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_START -> {
+                startForeground(NOTIFICATION_ID, notification("Запуск узла Nexor…"))
+                if (nodeServer != null) return START_NOT_STICKY
+                val contribution = StorageContributionStore(applicationContext).read()
+                if (!contribution.enabled || contribution.gigabytes <= 0 || contribution.nodeId.isNullOrBlank()) {
+                    runtime.set(false, message = "Сначала укажи объём и подтверди участие в хранилище.")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                try {
+                    val token = StorageNodeSecretStore(applicationContext).getOrCreateToken()
+                    val server = StorageNodeServer(
+                        applicationContext,
+                        contribution.nodeId,
+                        contribution.gigabytes.toLong() * 1024L * 1024L * 1024L,
+                        token
+                    )
+                    server.start()
+                    nodeServer = server
+                    runtime.set(true, message = "Узел запущен. Принимает данные только через локальную сеть.")
+                    getSystemService(NotificationManager::class.java)
+                        .notify(NOTIFICATION_ID, notification("Узел активен · порт " + StorageNodeServer.DEFAULT_PORT))
+                } catch (error: Exception) {
+                    runtime.set(false, message = "Не удалось запустить узел: " + (error.message ?: "ошибка"))
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun stopNode() {
+        nodeServer?.close()
+        nodeServer = null
+        runtime.set(false, message = "Узел остановлен. Новые подключения не принимаются.")
+    }
+
+    override fun onDestroy() {
+        stopNode()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(CHANNEL_ID, "Nexor storage node", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+    }
+
+    private fun notification(message: String): Notification {
+        val open = Intent(this, MainActivity::class.java)
+        val pending = PendingIntent.getActivity(
+            this, 0, open,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            .setContentTitle("Nexor · сервер хранения")
+            .setContentText(message)
+            .setContentIntent(pending)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "nexor_storage_node"
+        private const val NOTIFICATION_ID = 39147
+        private const val ACTION_START = "com.nexor.messenger.storage.START"
+        private const val ACTION_STOP = "com.nexor.messenger.storage.STOP"
+
+        fun start(context: Context) {
+            val intent = Intent(context, StorageNodeService::class.java).setAction(ACTION_START)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stop(context: Context) {
+            context.startService(Intent(context, StorageNodeService::class.java).setAction(ACTION_STOP))
+        }
+    }
+}
