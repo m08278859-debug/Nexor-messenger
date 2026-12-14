@@ -36,6 +36,9 @@ class EncryptedMessageHistoryStore(context: Context) {
             .put("plaintext", record.plaintext)
             .put("direction", record.direction.name)
             .put("deliveryState", record.deliveryState.name)
+            .put("attemptCount", record.attemptCount)
+            .put("nextAttemptAtEpochMillis", record.nextAttemptAtEpochMillis)
+            .put("fallbackQueued", record.fallbackQueued)
             .toString()
             .toByteArray(Charsets.UTF_8)
         require(payload.size <= MAX_PLAINTEXT_BYTES) { "Message history record is too large" }
@@ -133,7 +136,10 @@ class EncryptedMessageHistoryStore(context: Context) {
             createdAtEpochMillis = json.getLong("createdAtEpochMillis"),
             plaintext = json.getString("plaintext"),
             direction = MessageDirection.valueOf(json.getString("direction")),
-            deliveryState = MessageDeliveryState.valueOf(json.getString("deliveryState"))
+            deliveryState = MessageDeliveryState.valueOf(json.getString("deliveryState")),
+            attemptCount = json.optInt("attemptCount", 0).coerceAtLeast(0),
+            nextAttemptAtEpochMillis = json.optLong("nextAttemptAtEpochMillis", 0L).coerceAtLeast(0L),
+            fallbackQueued = json.optBoolean("fallbackQueued", false)
         )
         // Also protects legacy records against being copied under another record's filename.
         require(recordFile(record.messageId).name == file.name) { "Message history filename mismatch" }
@@ -190,5 +196,8 @@ data class LocalMessageRecord(
     val createdAtEpochMillis: Long,
     val plaintext: String,
     val direction: MessageDirection,
-    val deliveryState: MessageDeliveryState
+    val deliveryState: MessageDeliveryState,
+    val attemptCount: Int = 0,
+    val nextAttemptAtEpochMillis: Long = 0L,
+    val fallbackQueued: Boolean = false
 )
