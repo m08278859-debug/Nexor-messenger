@@ -70,8 +70,8 @@ test("ordinary users are limited to exactly one GiB while elevated roles may con
     ordinaryTooSmall, ordinaryTooLarge, moderator, admin
   ], 20 * 1024 ** 3, now);
   assert.deepEqual(plan.allocations, [
-    { nodeId: "node00009", role: "MODERATOR", bytes: 8 * 1024 ** 3 },
-    { nodeId: "node00010", role: "ADMIN", bytes: 12 * 1024 ** 3 }
+    { nodeId: "node00010", role: "ADMIN", bytes: 12 * 1024 ** 3 },
+    { nodeId: "node00009", role: "MODERATOR", bytes: 8 * 1024 ** 3 }
   ]);
 });
 
