@@ -27,9 +27,10 @@ Requires Node 20+, PostgreSQL, a private B2 bucket, and TLS at the hosting edge:
 Never put B2 credentials or bearer tokens in Android source, Git, screenshots, or chat. The service must be served over HTTPS. The relay is not deployed by this repository change.
 
 ## Important integration/release gaps
-- Android does not yet call these API routes. The existing app still uses its encrypted local outbox and P2P retry path only.
+- Android now has an optional HTTPS client and encrypted settings for the relay. It queues an Olm frame only when direct WebRTC send rejects it, and polls the mailbox only while the direct data channel is unavailable. The initial Olm handshake still requires P2P.
 - The API acknowledgement is authorized by the recipient's bearer token and ciphertext hash; it is not yet a server-verified ECDSA/Tink signed DeliveryReceipt. Do not describe this as cryptographic receipt verification.
 - User tokens must be securely provisioned to devices; the current local-only profile flow does not register relay credentials.
 - No B2 bucket, PostgreSQL instance, relay host, or provider credentials have been provisioned.
-- End-to-end tests on two Android devices, provider outage tests, TLS deployment checks, rate limiting, and external security review remain required.
+- A WebRTC send that succeeds locally but never receives a recipient receipt is not yet automatically copied to fallback; a durable no-ack timeout/replay design remains required.
+- End-to-end tests on two Android devices, provider outage tests, TLS deployment checks, and external security review remain required.
 - If the relay is full or unavailable, the sender's existing encrypted local outbox remains authoritative. Never mark a message delivered merely because it was queued.
