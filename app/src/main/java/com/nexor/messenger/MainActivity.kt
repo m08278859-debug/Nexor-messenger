@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
@@ -115,6 +116,7 @@ private fun NexorApp(
     var nickname by remember { mutableStateOf(initialProfile?.nickname.orEmpty()) }
     var userId by remember { mutableStateOf(initialProfile?.userId.orEmpty()) }
     var nicknameInput by remember { mutableStateOf("") }
+    var phoneNumberInput by remember { mutableStateOf("") }
 
     if (userId.isBlank() || nickname.isBlank()) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
@@ -122,7 +124,7 @@ private fun NexorApp(
             Spacer(Modifier.height(12.dp))
             Text("Твой мессенджер.", fontSize = 30.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
-            Text("Создай локальный профиль. Номер телефона, почта и Google-аккаунт не нужны.")
+            Text("Создай профиль Nexor. Номер телефона можно добавить по желанию или пропустить.")
             if (profileUnreadable) {
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -140,21 +142,34 @@ private fun NexorApp(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None)
             )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = phoneNumberInput,
+                onValueChange = { phoneNumberInput = it.filter { ch -> ch.isDigit() || ch == '+' || ch == ' ' || ch == '-' || ch == '(' || ch == ')' }.take(24) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Номер телефона (необязательно)") },
+                placeholder = { Text("+49 123 456789") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+            )
+            Text("Номер пока сохраняется только на этом устройстве. Поиск людей и звонки по номеру ещё не подключены.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = {
                     val clean = nicknameInput.trim()
-                    if (ProfileRules.isValidNickname(clean)) {
+                    val phone = phoneNumberInput.trim().takeIf { it.isNotBlank() }
+                    if (ProfileRules.isValidNickname(clean) && (phone == null || ProfileRules.isValidOptionalPhone(phone))) {
                         val profile = UserProfile(
                             clean,
-                            UUID.randomUUID().toString().replace("-", "").take(12).uppercase()
+                            UUID.randomUUID().toString().replace("-", "").take(12).uppercase(),
+                            phone
                         )
                         onSaveProfile(profile)
                         nickname = profile.nickname
                         userId = profile.userId
                     }
                 },
-                enabled = ProfileRules.isValidNickname(nicknameInput.trim()),
+                enabled = ProfileRules.isValidNickname(nicknameInput.trim()) && (phoneNumberInput.isBlank() || ProfileRules.isValidOptionalPhone(phoneNumberInput.trim())),
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Создать профиль") }
             Spacer(Modifier.height(12.dp))
