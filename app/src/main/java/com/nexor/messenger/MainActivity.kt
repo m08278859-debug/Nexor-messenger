@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.OpenableColumns
 import java.io.ByteArrayOutputStream
+import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationCompat
@@ -231,8 +232,11 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var dhtSignalApplied by remember { mutableStateOf(false) }
     var notificationStatus by remember { mutableStateOf("") }
     var attachmentToSave by remember { mutableStateOf<ChatAttachment?>(null) }
+    var receivedFileToSave by remember { mutableStateOf<File?>(null) }
+    var fileTransferProgress by remember { mutableStateOf<String?>(null) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val appContext = LocalContext.current.applicationContext
+    val fileTransferReceiver = remember(appContext) { P2PFileTransferReceiver(File(appContext.filesDir, "received_files")) }
     val fallbackRelayConfigStore = remember(appContext) { FallbackRelayConfigStore(appContext) }
     val savedFallbackRelayConfig = remember(appContext) { fallbackRelayConfigStore.read() }
     var fallbackRelayBaseUrl by remember { mutableStateOf(savedFallbackRelayConfig?.baseUrl.orEmpty()) }
@@ -332,40 +336,53 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             coroutineScope.launch {
                 try {
                     val session = p2pSession ?: error("Сначала подключись к контакту.")
-                    val name = withContext(Dispatchers.IO) {
-                        appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                            ?.use { cursor ->
-                                if (cursor.moveToFirst()) cursor.getString(0) else null
-                            } ?: uri.lastPathSegment ?: "attachment.bin"
-                    }
-                    val mime = appContext.contentResolver.getType(uri) ?: "application/octet-stream"
-                    val bytes = withContext(Dispatchers.IO) {
-                        val input = appContext.contentResolver.openInputStream(uri)
-                            ?: error("Не удалось открыть выбранный файл.")
-                        input.use { stream ->
-                            val output = ByteArrayOutputStream()
-                            val buffer = ByteArray(8192)
-                            var total = 0
-                            while (true) {
-                                val count = stream.read(buffer)
-                                if (count < 0) break
-                                total += count
-                                require(total <= ChatAttachmentCodec.MAX_ATTACHMENT_BYTES) {
-                                    "Файл больше 96 КБ. Пока доступны небольшие вложения."
-                                }
-                                output.write(buffer, 0, count)
-                            }
-                            output.toByteArray()
+                    val metadata = withContext(Dispatchers.IO) {
+                        appContext.contentResolver.query(
+                            uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst()) {
+                                cursor.getString(0) to if (cursor.isNull(1)) null else cursor.getLong(1)
+                            } else null
                         }
                     }
-                    val payload = ChatAttachmentCodec.encode(name, mime, bytes)
-                    withContext(Dispatchers.IO) { session.send(payload) }
-                    val records = withContext(Dispatchers.IO) {
-                        EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId)
+                    val name = metadata?.first ?: uri.lastPathSegment ?: "attachment.bin"
+                    val size = metadata?.second
+                        ?: appContext.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+                        ?: -1L
+                    require(size in 1..P2PFileTransferProtocol.MAX_FILE_BYTES) {
+                        "Не удалось определить размер файла или он превышает 500 МБ."
                     }
-                    chatLines = formatChatHistory(records)
+                    val mime = appContext.contentResolver.getType(uri) ?: "application/octet-stream"
+                    fileTransferProgress = "Подготовка файла…"
+                    withContext(Dispatchers.IO) {
+                        P2PFileTransferSender().send(
+                            openInput = {
+                                appContext.contentResolver.openInputStream(uri)
+                                    ?: error("Не удалось открыть выбранный файл.")
+                            },
+                            fileName = name,
+                            mimeType = mime,
+                            fileSize = size,
+                            sendFrame = { frame ->
+                                val started = System.currentTimeMillis()
+                                var accepted = false
+                                while (!accepted && System.currentTimeMillis() - started < 30_000L) {
+                                    accepted = session.sendFileTransferFrame(frame)
+                                    if (!accepted) Thread.sleep(10)
+                                }
+                                accepted
+                            },
+                            onProgress = { progress ->
+                                mainHandler.post {
+                                    fileTransferProgress = "Отправка: ${(progress.transferredBytes * 100 / progress.totalBytes).coerceIn(0, 100)}%"
+                                }
+                            }
+                        )
+                    }
+                    fileTransferProgress = "Файл отправлен. Ожидается подтверждение получателя."
                 } catch (error: Exception) {
-                    p2pError = error.message ?: "Не удалось отправить вложение."
+                    fileTransferProgress = null
+                    p2pError = error.message ?: "Не удалось отправить файл."
                 }
             }
         }
@@ -374,14 +391,19 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         val attachment = attachmentToSave
+        val receivedFile = receivedFileToSave
         attachmentToSave = null
-        if (uri != null && attachment != null) {
+        receivedFileToSave = null
+        if (uri != null && (attachment != null || receivedFile != null)) {
             coroutineScope.launch {
                 try {
                     withContext(Dispatchers.IO) {
-                        appContext.contentResolver.openOutputStream(uri, "wt")?.use { it.write(attachment.bytes) }
-                            ?: error("Не удалось сохранить файл.")
+                        appContext.contentResolver.openOutputStream(uri, "wt")?.use { output ->
+                            if (attachment != null) output.write(attachment.bytes)
+                            else receivedFile!!.inputStream().use { input -> input.copyTo(output) }
+                        } ?: error("Не удалось сохранить файл.")
                     }
+                    p2pStatus = "Файл сохранён."
                 } catch (error: Exception) {
                     p2pError = error.message ?: "Не удалось сохранить вложение."
                 }
@@ -881,6 +903,22 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                                         }
                                                     }
                                                 }
+                                                override fun onFileTransferPayload(frame: String) {
+                                                    try {
+                                                        val completed = fileTransferReceiver.accept(frame)
+                                                        if (completed != null) {
+                                                            mainHandler.post {
+                                                                receivedFileToSave = completed
+                                                                p2pStatus = "Файл получен: ${completed.name}"
+                                                            }
+                                                        }
+                                                    } catch (error: Exception) {
+                                                        mainHandler.post {
+                                                            p2pError = error.message ?: "Ошибка при получении файла."
+                                                            fileTransferReceiver.cancel()
+                                                        }
+                                                    }
+                                                }
                                                 override fun onMessageRejected(reason: String) {
                                                     mainHandler.post { p2pError = "Сообщение отклонено: $reason" }
                                                 }
@@ -1030,10 +1068,18 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                             Text("Включить уведомления")
                         }
                     }
+                    if (fileTransferProgress != null) {
+                        Text(fileTransferProgress!!, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    if (receivedFileToSave != null) {
+                        TextButton(onClick = { attachmentSaveLauncher.launch(receivedFileToSave!!.name) }) {
+                            Text("Сохранить полученный файл: ${receivedFileToSave!!.name}")
+                        }
+                    }
                     if (notificationStatus.isNotBlank()) {
                         Text(notificationStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
                     }
-                    Text("Вложения до 96 КБ. Уведомления работают, пока P2P-сессия активна; push при закрытом приложении ещё не настроен.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                    Text("Файлы до 500 МБ передаются частями напрямую по P2P и шифруются через Olm. Оба устройства должны быть подключены.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
