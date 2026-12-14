@@ -16,6 +16,19 @@ class AdminCredentialStore(context: Context) {
 
     @Volatile private var unlocked = false
 
+    init {
+        // Shared bootstrap credential for the first release. The plaintext password is
+        // intentionally not stored here; only a PBKDF2 hash and per-build salt are shipped.
+        // Users should replace this shared password after first login.
+        if (!isConfigured()) {
+            val initialized = prefs.edit()
+                .putString(SALT_KEY, "1ZVgyYBSUFAl94p+sWTDpA==")
+                .putString(HASH_KEY, "EIqkJDS5MJh3f5khVwzQaTCSMYqka/wicMcRVCykiXo=")
+                .commit()
+            check(initialized) { "Не удалось включить пароль владельца по умолчанию." }
+        }
+    }
+
     fun isConfigured(): Boolean =
         prefs.contains(SALT_KEY) && prefs.contains(HASH_KEY)
 
