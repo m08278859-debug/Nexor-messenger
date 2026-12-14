@@ -17,7 +17,7 @@ export function splitCiphertextForPlacement(ciphertext, allocations) {
     throw new TypeError("Ciphertext and placement allocations are required");
   }
   const total = allocations.reduce((sum, item) => {
-    if (!item || typeof item.nodeId !== "string" || !Number.isSafeInteger(item.bytes) || item.bytes <= 0) {
+    if (!item || typeof item.nodeId !== "string" || item.nodeId.trim().length === 0 || item.nodeId.length > 128 || !Number.isSafeInteger(item.bytes) || item.bytes <= 0) {
       throw new TypeError("Invalid storage placement allocation");
     }
     return sum + item.bytes;
