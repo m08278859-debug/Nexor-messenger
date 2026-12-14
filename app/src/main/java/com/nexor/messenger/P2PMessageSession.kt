@@ -37,7 +37,7 @@ class P2PMessageSession(
         fun onAudioCallEnded() {}
     }
 
-    private val activeFallbackRelayClient = if (strictServerless) null else fallbackRelayClient
+    private val activeFallbackRelayClient = fallbackRelayClient
     private val activeTurnServerConfig = if (strictServerless) null else turnServerConfig
     private val olm = VodozemacCryptoCore(context)
     private val sessionStore = VodozemacSessionStore(context)
