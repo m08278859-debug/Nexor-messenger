@@ -69,7 +69,10 @@ class StorageNodeService : Service() {
     }
 
     override fun onDestroy() {
-        stopNode()
+        val wasRunning = runtime.read().running
+        nodeServer?.close()
+        nodeServer = null
+        if (wasRunning) runtime.set(false, message = "Служба узла остановлена системой.")
         super.onDestroy()
     }
 
