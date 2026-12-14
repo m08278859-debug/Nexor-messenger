@@ -151,6 +151,8 @@ internal class StorageNodeServer(
         }
     }
 
+    fun storageUsedBytes(): Long = usedBytes()
+
     private fun usedBytes(): Long = directory.listFiles()
         ?.filter { it.isFile && !it.name.endsWith(".tmp") }
         ?.sumOf { it.length() } ?: 0L
