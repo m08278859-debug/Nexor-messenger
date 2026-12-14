@@ -1,6 +1,7 @@
 package com.nexor.messenger
 
 import android.os.Bundle
+import android.media.MediaRecorder
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.Manifest
@@ -278,6 +279,11 @@ private fun HomeScreen(
     var videoPrepared by remember { mutableStateOf(false) }
     var videoCameraEnabled by remember { mutableStateOf(true) }
     var remoteVideoReady by remember { mutableStateOf(false) }
+    var mediaRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var mediaRecordingFile by remember { mutableStateOf<File?>(null) }
+    var mediaRecordingKind by remember { mutableStateOf<String?>(null) }
+    var mediaRecordingStatus by remember { mutableStateOf("") }
+    var mediaSending by remember { mutableStateOf(false) }
     var videoCallStatus by remember { mutableStateOf("Видеозвонок не активен.") }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val fileTransferReceiver = remember(appContext) { P2PFileTransferReceiver(File(appContext.filesDir, "received_files")) }
@@ -468,6 +474,125 @@ private fun HomeScreen(
             videoCallStatus = "Доступ к камере не предоставлен."
         }
     }
+    fun sendRecordedMedia(file: File, kind: String) {
+        val session = p2pSession ?: run {
+            mediaRecordingStatus = "Сначала подключись к собеседнику."
+            return
+        }
+        coroutineScope.launch {
+            mediaSending = true
+            try {
+                withContext(Dispatchers.IO) {
+                    P2PFileTransferSender().send(
+                        openInput = { file.inputStream() },
+                        fileName = file.name,
+                        mimeType = if (kind == "voice") "audio/mp4" else "video/mp4",
+                        fileSize = file.length(),
+                        sendFrame = { frame ->
+                            val started = System.currentTimeMillis()
+                            var accepted = false
+                            while (!accepted && System.currentTimeMillis() - started < 30_000L) {
+                                accepted = session.sendFileTransferFrame(frame)
+                                if (!accepted) Thread.sleep(10)
+                            }
+                            accepted
+                        },
+                        onProgress = { progress ->
+                            mainHandler.post {
+                                mediaRecordingStatus = "Отправка: ${(progress.transferredBytes * 100 / progress.totalBytes).coerceIn(0, 100)}%"
+                            }
+                        }
+                    )
+                }
+                mediaRecordingStatus = if (kind == "voice") "Голосовое отправлено. Получатель сможет сохранить файл." else "Видеокружочек отправлен. Получатель сможет сохранить файл."
+                file.delete()
+            } catch (error: Exception) {
+                mediaRecordingStatus = error.message ?: "Не удалось отправить запись."
+            } finally {
+                mediaSending = false
+            }
+        }
+    }
+
+    fun startMediaRecording(kind: String) {
+        if (p2pSession == null || p2pStatus != "DATA_CHANNEL_OPEN") {
+            mediaRecordingStatus = "Сначала установи P2P-соединение с собеседником."
+            return
+        }
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            mediaRecordingStatus = "Разреши доступ к микрофону."
+            return
+        }
+        if (kind == "video" && ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            mediaRecordingStatus = "Для видеокружочка требуется разрешение камеры."
+            return
+        }
+        try {
+            val file = File(appContext.cacheDir, "nexor_${kind}_${System.currentTimeMillis()}.mp4")
+            val recorder = MediaRecorder(appContext)
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            if (kind == "video") {
+                recorder.setVideoSource(MediaRecorder.VideoSource.CAMERA)
+                recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+                recorder.setVideoSize(480, 640)
+                recorder.setVideoFrameRate(24)
+                recorder.setVideoEncodingBitRate(650_000)
+            } else {
+                recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            }
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            recorder.setAudioEncodingBitRate(96_000)
+            recorder.setAudioSamplingRate(44_100)
+            recorder.setOutputFile(file.absolutePath)
+            recorder.prepare()
+            recorder.start()
+            mediaRecorder = recorder
+            mediaRecordingFile = file
+            mediaRecordingKind = kind
+            mediaRecordingStatus = if (kind == "voice") "Идёт запись голосового сообщения…" else "Идёт запись видеокружочка…"
+        } catch (error: Exception) {
+            runCatching { mediaRecorder?.release() }
+            mediaRecorder = null
+            mediaRecordingFile?.delete()
+            mediaRecordingFile = null
+            mediaRecordingStatus = error.message ?: "Не удалось начать запись."
+        }
+    }
+
+    fun stopMediaRecording(send: Boolean) {
+        val recorder = mediaRecorder ?: return
+        val file = mediaRecordingFile
+        val kind = mediaRecordingKind
+        mediaRecorder = null
+        mediaRecordingFile = null
+        mediaRecordingKind = null
+        try {
+            recorder.stop()
+            recorder.release()
+            if (send && file != null && kind != null && file.length() > 0L) {
+                sendRecordedMedia(file, kind)
+            } else {
+                file?.delete()
+                mediaRecordingStatus = "Запись отменена."
+            }
+        } catch (error: Exception) {
+            runCatching { recorder.release() }
+            file?.delete()
+            mediaRecordingStatus = "Запись слишком короткая или не завершилась. Попробуй ещё раз."
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { mediaRecorder?.stop() }
+            runCatching { mediaRecorder?.release() }
+            mediaRecordingFile?.delete()
+            mediaRecorder = null
+            mediaRecordingFile = null
+        }
+    }
+
     val attachmentPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -1753,6 +1878,9 @@ private fun HomeScreen(
                     if (fileTransferProgress != null) {
                         Text(fileTransferProgress!!, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                     }
+                    if (mediaRecordingStatus.isNotBlank()) {
+                        Text(mediaRecordingStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                    }
                     if (receivedFileToSave != null) {
                         TextButton(onClick = { attachmentSaveLauncher.launch(receivedFileToSave!!.name) }) {
                             Text("Сохранить полученный файл: ${receivedFileToSave!!.name}")
@@ -1762,6 +1890,27 @@ private fun HomeScreen(
                         Text(notificationStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
                     }
                     Text("Файлы до 500 МБ передаются частями напрямую по P2P и шифруются через Olm. Оба устройства должны быть подключены.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                if (mediaRecorder == null) startMediaRecording("voice")
+                                else if (mediaRecordingKind == "voice") stopMediaRecording(true)
+                            },
+                            enabled = !mediaSending && (mediaRecorder == null || mediaRecordingKind == "voice"),
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (mediaRecordingKind == "voice") "Отправить голосовое" else "🎙 Голосовое") }
+                        OutlinedButton(
+                            onClick = {
+                                if (mediaRecorder == null) startMediaRecording("video")
+                                else if (mediaRecordingKind == "video") stopMediaRecording(true)
+                            },
+                            enabled = !mediaSending && (mediaRecorder == null || mediaRecordingKind == "video"),
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (mediaRecordingKind == "video") "Отправить кружочек" else "◉ Кружочек") }
+                    }
+                    if (mediaRecorder != null) {
+                        TextButton(onClick = { stopMediaRecording(false) }) { Text("Отменить запись") }
+                    }
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
