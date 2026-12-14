@@ -566,6 +566,10 @@ private fun HomeScreen(
                             moderatorConfirmPassword = ""
                             coroutineScope.launch {
                                 try {
+                                    val matchesAdmin = withContext(Dispatchers.IO) {
+                                        adminStore.matchesConfiguredPassword(candidate.copyOf())
+                                    }
+                                    require(!matchesAdmin) { "Пароль модератора должен отличаться от пароля администратора." }
                                     withContext(Dispatchers.IO) { moderatorStore.setup(candidate, confirmation) }
                                     moderatorConfigured = true
                                     moderatorUnlocked = true
