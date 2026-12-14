@@ -12,7 +12,8 @@ data class StorageContribution(
 
 /**
  * Stores a user's explicit storage-sharing choice on this device.
- * The quota is applied only after explicit confirmation; no disk space is preallocated.
+ * Ordinary-user quota is exactly 1 GiB. It is a hard storage ceiling, not a promise
+ * that the app will write filler bytes: real encrypted blocks occupy space as needed.
  */
 class StorageContributionStore(context: Context) {
     private val appContext = context.applicationContext
@@ -20,11 +21,13 @@ class StorageContributionStore(context: Context) {
 
     fun read(): StorageContribution {
         // Migrate earlier whole-GiB integer preferences without losing consent or node ID.
-        val gigabytes = if (prefs.contains(GIGABYTES_FLOAT)) {
+        val storedGigabytes = if (prefs.contains(GIGABYTES_FLOAT)) {
             prefs.getFloat(GIGABYTES_FLOAT, 0f).toDouble()
         } else {
             prefs.getInt(GIGABYTES_LEGACY, 0).toDouble()
         }
+        // Existing ordinary-user contributions are normalized to the new exact 1 GiB cap.
+        val gigabytes = if (prefs.getBoolean(ENABLED, false) && storedGigabytes > 0.0) 1.0 else storedGigabytes
         return StorageContribution(
             enabled = prefs.getBoolean(ENABLED, false),
             gigabytes = gigabytes,
@@ -39,8 +42,8 @@ class StorageContributionStore(context: Context) {
 
     @Synchronized
     fun enable(gigabytes: Double): StorageContribution {
-        require(gigabytes.isFinite() && gigabytes in MIN_GIB..MAX_GIB) {
-            "Для участия требуется от 1 до 5 ГБ."
+        require(gigabytes == REQUIRED_GIB) {
+            "Для обычного пользователя выделяется ровно 1 ГБ."
         }
         require(gigabytes <= availableGiB()) {
             "На устройстве сейчас недостаточно свободного места для такого объёма."
@@ -69,8 +72,7 @@ class StorageContributionStore(context: Context) {
         const val GIGABYTES_FLOAT = "gigabytes_float"
         const val GIGABYTES_LEGACY = "gigabytes"
         const val NODE_ID = "node_id"
-        const val MIN_GIB = 1.0
-        const val MAX_GIB = 5.0
+        const val REQUIRED_GIB = 1.0
         const val BYTES_PER_GIB = 1024.0 * 1024.0 * 1024.0
     }
 }
