@@ -44,6 +44,7 @@ class LocalProfileStore(context: Context) {
     fun save(profile: UserProfile) {
         require(ProfileRules.isValidNickname(profile.nickname))
         require(profile.userId.isNotBlank())
+        require(profile.phoneNumber == null || ProfileRules.isValidOptionalPhone(profile.phoneNumber))
         val json = JSONObject().put("nickname", profile.nickname).put("userId", profile.userId).put("phoneNumber", profile.phoneNumber.orEmpty()).toString()
         val packed = encrypt(json.toByteArray(StandardCharsets.UTF_8))
         val encoded = Base64.encodeToString(packed, Base64.NO_WRAP)
