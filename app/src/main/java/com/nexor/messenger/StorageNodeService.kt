@@ -35,7 +35,9 @@ class StorageNodeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        // Android may recreate a sticky foreground service with a null Intent after process reclaim.
+        // Resume only when the user had explicitly enabled storage contribution.
+        when (intent?.action ?: ACTION_START) {
             ACTION_STOP -> {
                 stopNode()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -44,7 +46,7 @@ class StorageNodeService : Service() {
             }
             ACTION_START -> {
                 startForeground(NOTIFICATION_ID, notification("Запуск узла Nexor…"))
-                if (nodeServer != null) return START_NOT_STICKY
+                if (nodeServer != null) return START_STICKY
                 val contribution = StorageContributionStore(applicationContext).read()
                 if (!contribution.enabled || contribution.gigabytes <= 0 || contribution.nodeId.isNullOrBlank()) {
                     runtime.set(false, message = "Сначала укажи объём и подтверди участие в хранилище.")
@@ -72,7 +74,9 @@ class StorageNodeService : Service() {
                 }
             }
         }
-        return START_NOT_STICKY
+        // Keep the user-started foreground node eligible for system restart after process reclaim.
+        // This is best-effort: Android/OEM battery policies can still stop foreground services.
+        return if (nodeServer != null) START_STICKY else START_NOT_STICKY
     }
 
     private fun startCoordinatorHeartbeat(contribution: StorageContribution, server: StorageNodeServer) {
