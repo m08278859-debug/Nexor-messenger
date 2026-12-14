@@ -1863,13 +1863,13 @@ private fun HomeScreen(
             Column(Modifier.padding(18.dp)) {
                 Text("Резервная доставка при сбое P2P", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
-                Text("Обычно сообщения идут напрямую через P2P. Этот адрес используется только как временная очередь, когда P2P-канал не принимает зашифрованное сообщение.")
+                Text("HTTPS-адрес используется для регистрации телефонного узла в общем пуле Nexor и для статистики в панели администратора/модератора. Резервная очередь сообщений в строгом P2P-режиме пока не включена.")
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = fallbackRelayBaseUrl,
                     onValueChange = { fallbackRelayBaseUrl = it.take(512) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("HTTPS-адрес резервного сервиса") },
+                    label = { Text("HTTPS-адрес координатора Nexor") },
                     singleLine = true
                 )
                 Spacer(Modifier.height(8.dp))
@@ -1877,7 +1877,7 @@ private fun HomeScreen(
                     value = fallbackRelayToken,
                     onValueChange = { fallbackRelayToken = it.take(512) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Персональный токен этого Nexor ID") },
+                    label = { Text("Персональный токен аккаунта Nexor") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true
                 )
@@ -1886,7 +1886,7 @@ private fun HomeScreen(
                     onClick = {
                         try {
                             fallbackRelayConfigStore.save(FallbackRelayConfig(fallbackRelayBaseUrl.trim(), fallbackRelayToken.trim()))
-                            fallbackRelayStatus = "Настройки сохранены зашифрованно, но строгий режим резервный сервер не использует."
+                            fallbackRelayStatus = "HTTPS-адрес и токен сохранены в Android Keystore. Узел сможет зарегистрироваться в координаторе; резервная очередь сообщений пока не используется."
                             p2pSession?.close()
                             p2pSession = null
                             p2pStatus = "Переподключись для применения настроек резервной доставки."
