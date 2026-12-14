@@ -108,7 +108,7 @@ export function createStorageNodeTransfer({ pool, registry, users, authenticate,
         const selected = await client.query(
           `SELECT task_id,object_id,chunk_index,operation,payload_base64
            FROM storage_node_tasks
-           WHERE node_id=$1 AND attempts < 20 AND
+           WHERE node_id=$1 AND attempts < 1000 AND
              (status='queued' OR (status='leased' AND lease_until < NOW()))
            ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED`,
           [auth.nodeId]
