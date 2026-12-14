@@ -169,15 +169,20 @@ private fun NexorApp(
         }
     } else {
         HomeScreen(
-            nickname, userId, initialProfile?.phoneNumber.orEmpty(),
+            nickname = nickname,
+            userId = userId,
+            initialPhoneNumber = initialProfile?.phoneNumber.orEmpty(),
             onSavePhoneNumber = { phone -> onSaveProfile(UserProfile(nickname, userId, phone)) },
-            adminStore, trustedContactStore, initialInviteId
-        ) {
-            onResetProfile()
-            nickname = ""
-            userId = ""
-            nicknameInput = ""
-        }
+            adminStore = adminStore,
+            trustedContactStore = trustedContactStore,
+            initialInviteId = initialInviteId,
+            onReset = {
+                onResetProfile()
+                nickname = ""
+                userId = ""
+                nicknameInput = ""
+            }
+        )
     }
 }
 
