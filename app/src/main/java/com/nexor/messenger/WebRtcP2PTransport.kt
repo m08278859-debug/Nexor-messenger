@@ -269,7 +269,7 @@ class WebRtcP2PTransport(
     private fun stopVideoCapture() {
         try { videoCapturer?.stopCapture() } catch (_: Exception) { }
         localVideoTrack?.let { track ->
-            localRenderer?.removeSink(trackSinkNoop)
+            localRenderer?.let(track::removeSink)
             track.dispose()
         }
         videoSource?.dispose()
@@ -327,8 +327,7 @@ class WebRtcP2PTransport(
         localAudioTrack?.dispose()
         audioSource?.dispose()
         stopVideoCapture()
-        remoteVideoTrack?.let { track -> remoteRenderer?.removeSink(track) }
-        remoteVideoTrack?.dispose()
+        remoteVideoTrack?.let { track -> remoteRenderer?.let(track::removeSink) }
         localRenderer?.release()
         remoteRenderer?.release()
         localRenderer = null
@@ -419,10 +418,6 @@ class WebRtcP2PTransport(
         private const val MAX_BUFFERED_AMOUNT = 512L * 1024L
         @Volatile private var factoryInstance: PeerConnectionFactory? = null
         @Volatile private var eglInstance: EglBase? = null
-        private val trackSinkNoop = object : org.webrtc.VideoSink {
-            override fun onFrame(frame: org.webrtc.VideoFrame) = Unit
-        }
-
         private fun sharedEglContext(): EglBase.Context =
             eglInstance?.eglBaseContext ?: synchronized(this) {
                 eglInstance?.eglBaseContext ?: EglBase.create().also { eglInstance = it }.eglBaseContext
