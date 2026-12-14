@@ -95,7 +95,7 @@ class FallbackRelayClient(baseUrl: String, private val bearerToken: String) {
             Request.Builder().url("$root/v1/storage/objects/${envelope.id}/ack")
                 .post(body.toRequestBody(JSON)).build()
         )
-        return response.use { it.code == 200 || it.code == 404 }
+        return response.use { it.code == 200 || it.code == 202 || it.code == 404 }
     }
 
     private fun execute(request: Request): okhttp3.Response {
