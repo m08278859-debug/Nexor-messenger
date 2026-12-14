@@ -231,7 +231,7 @@ private fun HomeScreen(
     var nodeRunning by remember { mutableStateOf(initialNodeRuntime.running) }
     var nodeEndpoint by remember { mutableStateOf(initialNodeRuntime.endpoint) }
     var nodeRuntimeMessage by remember { mutableStateOf(initialNodeRuntime.message) }
-    var contributionGb by remember { mutableStateOf(if (savedContribution.gigabytes > 0) savedContribution.gigabytes.toString() else "5") }
+    var contributionGb by remember { mutableStateOf(if (savedContribution.gigabytes > 0.0) savedContribution.gigabytes.toString() else "1.5") }
     var contributionEnabled by remember { mutableStateOf(savedContribution.enabled) }
     var contributionNodeId by remember { mutableStateOf(savedContribution.nodeId.orEmpty()) }
     var contributionStatus by remember { mutableStateOf(
@@ -772,17 +772,17 @@ private fun HomeScreen(
                 Text("Выбери объём свободного места, который ты готов предоставить мессенджеру. Это добровольно; участие можно отключить.")
                 OutlinedTextField(
                     value = contributionGb,
-                    onValueChange = { contributionGb = it.filter { ch -> ch.isDigit() }.take(4) },
+                    onValueChange = { contributionGb = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(6) },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Объём, ГБ") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
-                Text("Свободно сейчас: примерно ${contributionStore.availableGiB()} ГБ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Text("Свободно сейчас: примерно ${"%.1f".format(java.util.Locale.US, contributionStore.availableGiB())} ГБ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
                 Button(
                     onClick = {
-                        val amount = contributionGb.toIntOrNull()
-                        if (amount == null || amount <= 0) {
+                        val amount = contributionGb.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
+                        if (amount == null || amount <= 0.0) {
                             contributionStatus = "Укажи положительное количество гигабайтов."
                         } else {
                             coroutineScope.launch {
