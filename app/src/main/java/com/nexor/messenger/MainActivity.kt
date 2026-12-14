@@ -529,7 +529,7 @@ private fun HomeScreen(
         }
         try {
             val file = File(appContext.cacheDir, "nexor_${kind}_${System.currentTimeMillis()}.mp4")
-            val recorder = MediaRecorder(appContext)
+            val recorder = MediaRecorder()
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
             if (kind == "video") {
                 recorder.setVideoSource(MediaRecorder.VideoSource.CAMERA)
