@@ -198,12 +198,23 @@ class P2PMessageSession(
                     .joinToString("") { "%02x".format(it) }
                 require(digest == envelope.sha256) { "Резервное сообщение не прошло проверку целостности." }
                 val encoded = String(frameBytes, Charsets.UTF_8)
-                when (val frame = MessageWireFrameCodec.decode(encoded)) {
+                val processed = when (val frame = MessageWireFrameCodec.decode(encoded)) {
                     is MessageWireFrame.Olm -> handleOlmMessage(frame.message)
                     else -> throw IllegalArgumentException("В резервной очереди найден неподдерживаемый тип кадра.")
                 }
-                require(replayGuard.contains(conversationId, envelope.id)) {
-                    "Полученное сообщение не совпадает с ID резервной записи."
+                when {
+                    processed.startsWith("chat:") -> {
+                        val messageId = processed.removePrefix("chat:")
+                        require(envelope.id == messageId && replayGuard.contains(conversationId, messageId)) {
+                            "Полученное сообщение не совпадает с ID резервной записи."
+                        }
+                    }
+                    processed.startsWith("receipt:") -> {
+                        require(envelope.id.startsWith("receipt_")) {
+                            "ID резервной квитанции имеет неверный формат."
+                        }
+                    }
+                    else -> throw IllegalArgumentException("Резервная очередь содержит неподдерживаемый тип сообщения.")
                 }
                 require(relay.acknowledgePersisted(envelope)) { "Сервер не подтвердил удаление резервной копии." }
                 processed++
@@ -215,7 +226,7 @@ class P2PMessageSession(
     }
 
     @Synchronized
-    private fun handleOlmMessage(message: JSONObject) {
+    private fun handleOlmMessage(message: JSONObject): String {
         val sessionId = olmSessionId
         val plaintext = if (sessionId == null) {
             require(message.optInt("message_type", -1) == 0) {
@@ -233,11 +244,11 @@ class P2PMessageSession(
             }
             olm.decryptMessage(sessionId, message)
         }
-        handleOlmPayload(plaintext)
+        return handleOlmPayload(plaintext)
     }
 
     @Synchronized
-    private fun handleOlmPayload(encoded: String) {
+    private fun handleOlmPayload(encoded: String): String {
         val payload = JSONObject(encoded)
         when (payload.getString("kind")) {
             "session_init" -> {
@@ -245,6 +256,7 @@ class P2PMessageSession(
                 require(payload.getString("recipientId") == localUserId)
                 require(payload.getString("conversationId") == conversationId)
                 retryPending()
+                "session_init"
             }
             "chat" -> {
                 val messageId = payload.getString("messageId")
@@ -258,7 +270,7 @@ class P2PMessageSession(
                 require(messageId.isNotBlank() && createdAt > 0L && body.isNotBlank())
                 if (replayGuard.contains(conversationId, messageId)) {
                     sendReceipt(messageId)
-                    return
+                    return "chat:$messageId"
                 }
                 val received = ReceivedMessage(
                     messageId = messageId,
@@ -283,6 +295,7 @@ class P2PMessageSession(
                 replayGuard.remember(conversationId, messageId)
                 sendReceipt(messageId)
                 listener.onMessageReceived(received)
+                "chat:$messageId"
             }
             "receipt" -> {
                 val receipt = DeliveryReceipt(
@@ -294,7 +307,8 @@ class P2PMessageSession(
                     issuedAtEpochMillis = payload.getLong("issuedAtEpochMillis"),
                     signatureBase64 = payload.getString("signatureBase64")
                 )
-                handleDeliveryReceipt(receipt)
+                require(handleDeliveryReceipt(receipt)) { "Квитанция не относится к сохранённому исходящему сообщению." }
+                "receipt:${receipt.messageId}"
             }
             else -> throw IllegalArgumentException("Unknown Olm payload kind")
         }
@@ -321,24 +335,33 @@ class P2PMessageSession(
             .put("signatureBase64", receipt.signatureBase64)
             .toString()
         val encrypted = olm.encryptMessage(sessionId, payload)
-        transport.sendText(MessageWireFrameCodec.encodeOlm(encrypted))
+        val frame = MessageWireFrameCodec.encodeOlm(encrypted)
+        if (!transport.sendText(frame)) {
+            try {
+                // Receipts use a distinct relay envelope ID: the message ID already
+                // identifies the original sender's queued chat envelope.
+                fallbackRelayClient?.enqueue("receipt_${UUID.randomUUID()}", remoteUserId, frame)
+            } catch (error: Exception) {
+                listener.onMessageRejected("Не удалось отправить квитанцию доставки: " + (error.message ?: "ошибка сети"))
+            }
+        }
     }
 
-    private fun handleDeliveryReceipt(receipt: DeliveryReceipt) {
+    private fun handleDeliveryReceipt(receipt: DeliveryReceipt): Boolean {
         receipt.verify(
             trustedSenderSigningPublicKeyJson = trustedRemoteSigningPublicKeyJson,
             expectedSenderId = remoteUserId,
             expectedRecipientId = localUserId,
             expectedConversationId = conversationId
         )
-        if (historyStore.markDelivered(
-                messageId = receipt.messageId,
-                expectedConversationId = conversationId,
-                expectedSenderId = localUserId,
-                expectedRecipientId = remoteUserId
-            )) {
-            listener.onDeliveryConfirmed(receipt.messageId)
-        }
+        val marked = historyStore.markDelivered(
+            messageId = receipt.messageId,
+            expectedConversationId = conversationId,
+            expectedSenderId = localUserId,
+            expectedRecipientId = remoteUserId
+        )
+        if (marked) listener.onDeliveryConfirmed(receipt.messageId)
+        return marked
     }
 
     fun close() = transport.close()
