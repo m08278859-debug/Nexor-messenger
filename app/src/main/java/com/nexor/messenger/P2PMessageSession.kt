@@ -1,6 +1,7 @@
 package com.nexor.messenger
 
 import android.content.Context
+import org.webrtc.SurfaceViewRenderer
 import org.json.JSONObject
 import java.util.UUID
 import java.security.MessageDigest
@@ -91,6 +92,19 @@ class P2PMessageSession(
     fun prepareAudioCall(): Boolean = transport.prepareAudioCall()
 
     fun startAudioCall(): Boolean = transport.startAudioCall()
+
+    fun prepareVideoCall(): Boolean = transport.prepareVideoCall()
+
+    fun startVideoCall(): Boolean = transport.startVideoCall()
+
+    fun setCameraEnabled(enabled: Boolean) = transport.setCameraEnabled(enabled)
+
+    fun switchCamera(): Boolean = transport.switchCamera()
+
+    fun stopVideoCall() = transport.stopVideoCall()
+
+    fun createVideoRenderer(context: Context, local: Boolean): SurfaceViewRenderer =
+        transport.createVideoRenderer(context, local)
 
     fun endAudioCall(): Boolean {
         transport.endAudioCall()
