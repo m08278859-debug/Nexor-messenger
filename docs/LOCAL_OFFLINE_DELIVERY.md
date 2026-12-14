@@ -12,10 +12,10 @@
 
 ## Current code in this change
 
-`LocalDeliveryQueue` provides durable local storage, due-message lookup, retry scheduling, expiry cleanup and removal after delivery confirmation. It accepts ciphertext bytes only; callers must encrypt before calling `enqueue`.
+`LocalDeliveryQueue` provides durable local storage, due-message lookup, retry scheduling, expiry cleanup and removal after delivery confirmation. `DeliveryQueueRunner` processes bounded batches, delegates actual delivery to an injected P2P transport, removes queue entries only after that transport confirms an authenticated recipient receipt, and applies exponential retry backoff from 5 seconds to 30 minutes. Unit tests cover the retry-delay policy.
 
 ## Important limitations
 
-This is the local outbox foundation, **not yet end-to-end automatic delivery**. A real P2P transport and peer-discovery path still need to be implemented and connected to the queue. Without a relay or rendezvous/signaling service, two devices on different networks may be unable to find or connect to each other even when both are online. The sender app must also be running or be allowed by Android to resume its background work; force-stop and battery restrictions can delay retries.
+This is still not end-to-end automatic delivery. A real P2P transport and peer-discovery path still need to be implemented and connected to the queue. Without a relay or rendezvous/signaling service, two devices on different networks may be unable to find or connect to each other even when both are online. Android background scheduling and app UI integration also remain outstanding; force-stop and battery restrictions can delay retries.
 
 No message is uploaded anywhere by this queue. If the sender phone is powered off, its queue waits on that phone until it is powered on again. If both phones are offline, delivery waits until both are reachable at the same time.
