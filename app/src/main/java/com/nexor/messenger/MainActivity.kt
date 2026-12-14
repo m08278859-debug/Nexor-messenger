@@ -1140,6 +1140,10 @@ private fun HomeScreen(
                                 p2pError = "Сначала разреши микрофон и подготовь аудиозвонок, затем прими аудио-предложение."
                                 return@OutlinedButton
                             }
+                            if (remotePeerDescription.contains("m=video") && !videoPrepared) {
+                                p2pError = "Для двустороннего видеозвонка сначала разреши камеру и подготовь видео."
+                                return@OutlinedButton
+                            }
                             val accepted = p2pSession?.applyRemoteDescription(remotePeerDescription.trim()) == true
                             p2pError = if (accepted) "" else "Не удалось принять описание. Проверь полный JSON от собеседника."
                         },
