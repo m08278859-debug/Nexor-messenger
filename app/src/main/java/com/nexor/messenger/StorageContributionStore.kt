@@ -41,7 +41,7 @@ class StorageContributionStore(context: Context) {
     @Synchronized
     fun enable(gigabytes: Double): StorageContribution {
         require(gigabytes.isFinite() && gigabytes >= MIN_GIB) {
-            "Укажи объём не меньше 0,1 ГБ."
+            "Для участия требуется не меньше 1 ГБ."
         }
         require(gigabytes <= availableGiB()) {
             "На устройстве сейчас недостаточно свободного места для такого объёма."
@@ -70,7 +70,7 @@ class StorageContributionStore(context: Context) {
         const val GIGABYTES_FLOAT = "gigabytes_float"
         const val GIGABYTES_LEGACY = "gigabytes"
         const val NODE_ID = "node_id"
-        const val MIN_GIB = 0.1
+        const val MIN_GIB = 1.0
         const val BYTES_PER_GIB = 1024.0 * 1024.0 * 1024.0
     }
 }
