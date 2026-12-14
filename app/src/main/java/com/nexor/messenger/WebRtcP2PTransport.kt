@@ -1,7 +1,23 @@
 package com.nexor.messenger
 
 import android.content.Context
+import android.content.Context.AUDIO_SERVICE
+import android.media.AudioManager
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import android.Manifest
 import org.json.JSONObject
+import org.webrtc.AudioSource
+import org.webrtc.Camera2Enumerator
+import org.webrtc.CameraVideoCapturer
+import org.webrtc.EglBase
+import org.webrtc.SurfaceTextureHelper
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoCapturer
+import org.webrtc.VideoSource
+import org.webrtc.VideoTrack
+import org.webrtc.AudioTrack
+import org.webrtc.RtpSender
 import org.webrtc.DataChannel
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
@@ -45,6 +61,21 @@ class WebRtcP2PTransport(
     @Volatile private var closed = false
     @Volatile private var localDescriptionType: String? = null
     @Volatile private var localDescriptionPublished = false
+    private var audioSource: AudioSource? = null
+    private var localAudioTrack: AudioTrack? = null
+    private var audioSender: RtpSender? = null
+    private var videoCapturer: VideoCapturer? = null
+    private var videoSource: VideoSource? = null
+    private var localVideoTrack: VideoTrack? = null
+    private var videoSender: RtpSender? = null
+    private var remoteVideoTrack: VideoTrack? = null
+    private var localRenderer: SurfaceViewRenderer? = null
+    private var remoteRenderer: SurfaceViewRenderer? = null
+    private var surfaceTextureHelper: SurfaceTextureHelper? = null
+    private var activeCameraCapturer: CameraVideoCapturer? = null
+    private val audioManager = appContext.getSystemService(AUDIO_SERVICE) as AudioManager
+    private var previousAudioMode: Int? = null
+    private var previousSpeakerphone: Boolean? = null
 
     init {
         val factory = sharedFactory(appContext)
@@ -82,7 +113,15 @@ class WebRtcP2PTransport(
             override fun onRemoveStream(stream: org.webrtc.MediaStream) = Unit
             override fun onDataChannel(channel: DataChannel) { attachDataChannel(channel) }
             override fun onRenegotiationNeeded() = Unit
-            override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<org.webrtc.MediaStream>) = Unit
+            override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<org.webrtc.MediaStream>) {
+                (receiver.track() as? AudioTrack)?.setEnabled(true)
+                (receiver.track() as? VideoTrack)?.let { track ->
+                    remoteVideoTrack = track
+                    remoteRenderer?.let(track::addSink)
+                    listener.onStateChanged("REMOTE_VIDEO_TRACK_READY")
+                }
+                listener.onStateChanged("REMOTE_AUDIO_TRACK_READY")
+            }
         }) ?: throw IllegalStateException("Could not create WebRTC peer connection")
 
         listener.onStateChanged("DECENTRALIZED_SIGNALING_REQUIRED")
@@ -93,6 +132,156 @@ class WebRtcP2PTransport(
             attachDataChannel(channel)
             createOffer()
         }
+    }
+
+    /** Prepare microphone capture after runtime permission has been granted. */
+    fun prepareAudioCall(): Boolean {
+        if (closed) return false
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
+        if (localAudioTrack != null) {
+            localAudioTrack?.setEnabled(true)
+            return true
+        }
+        return try {
+            val source = sharedFactory(appContext).createAudioSource(MediaConstraints())
+            val track = sharedFactory(appContext).createAudioTrack("nexor-audio-" + System.currentTimeMillis(), source)
+            track.setEnabled(true)
+            val sender = peerConnection?.addTrack(track, listOf("nexor-audio"))
+                ?: throw IllegalStateException("Не удалось добавить аудиодорожку WebRTC.")
+            previousAudioMode = audioManager.mode
+            previousSpeakerphone = audioManager.isSpeakerphoneOn
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            audioManager.isSpeakerphoneOn = true
+            audioSource = source
+            localAudioTrack = track
+            audioSender = sender
+            listener.onStateChanged("AUDIO_READY")
+            true
+        } catch (error: Exception) {
+            listener.onStateChanged("AUDIO_PREPARE_FAILED: " + (error.message ?: "ошибка"))
+            false
+        }
+    }
+
+    /** Create a fresh SDP offer containing the microphone track. */
+    fun startAudioCall(): Boolean {
+        if (closed || localAudioTrack == null) return false
+        createOffer()
+        listener.onStateChanged("AUDIO_OFFER_CREATED")
+        return true
+    }
+
+    /** Stop local microphone capture without closing the chat data channel. */
+    fun endAudioCall() {
+        localAudioTrack?.setEnabled(false)
+        audioManager.mode = previousAudioMode ?: AudioManager.MODE_NORMAL
+        audioManager.isSpeakerphoneOn = previousSpeakerphone ?: false
+        listener.onStateChanged("AUDIO_STOPPED")
+    }
+
+    /** Create and initialize a renderer for local or remote video. */
+    fun createVideoRenderer(context: Context, local: Boolean): SurfaceViewRenderer {
+        val renderer = SurfaceViewRenderer(context).apply {
+            init(sharedEglContext(), null)
+            setEnableHardwareScaler(true)
+            setMirror(local)
+        }
+        if (local) {
+            localRenderer?.release()
+            localRenderer = renderer
+            localVideoTrack?.addSink(renderer)
+        } else {
+            remoteRenderer?.release()
+            remoteRenderer = renderer
+            remoteVideoTrack?.addSink(renderer)
+        }
+        return renderer
+    }
+
+    /** Start camera capture and add a video sender to the existing peer connection. */
+    fun prepareVideoCall(): Boolean {
+        if (closed) return false
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return false
+        if (localVideoTrack != null) {
+            localVideoTrack?.setEnabled(true)
+            return true
+        }
+        return try {
+            val enumerator = Camera2Enumerator(appContext)
+            val cameraName = enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
+                ?: enumerator.deviceNames.firstOrNull()
+                ?: throw IllegalStateException("Камера не найдена.")
+            val capturer = enumerator.createCapturer(cameraName, null)
+                ?: throw IllegalStateException("Не удалось открыть камеру.")
+            videoCapturer = capturer
+            activeCameraCapturer = capturer as? CameraVideoCapturer
+            val helper = SurfaceTextureHelper.create("NexorCameraCapture", sharedEglContext())
+                ?: throw IllegalStateException("Не удалось подготовить видеопоток.")
+            surfaceTextureHelper = helper
+            val source = sharedFactory(appContext).createVideoSource(capturer.isScreencast)
+            videoSource = source
+            capturer.initialize(helper, appContext, source.capturerObserver)
+            capturer.startCapture(1280, 720, 30)
+            val track = sharedFactory(appContext).createVideoTrack("nexor-video-" + System.currentTimeMillis(), source)
+            localVideoTrack = track
+            track.setEnabled(true)
+            val sender = peerConnection?.addTrack(track, listOf("nexor-video"))
+                ?: throw IllegalStateException("Не удалось добавить видеодорожку WebRTC.")
+            videoSender = sender
+            localRenderer?.let(track::addSink)
+            listener.onStateChanged("VIDEO_READY")
+            true
+        } catch (error: Exception) {
+            listener.onStateChanged("VIDEO_PREPARE_FAILED: " + (error.message ?: "ошибка"))
+            stopVideoCapture()
+            false
+        }
+    }
+
+    fun startVideoCall(): Boolean {
+        if (closed || localVideoTrack == null) return false
+        createOffer()
+        listener.onStateChanged("VIDEO_OFFER_CREATED")
+        return true
+    }
+
+    fun setCameraEnabled(enabled: Boolean) {
+        localVideoTrack?.setEnabled(enabled)
+        listener.onStateChanged(if (enabled) "CAMERA_ON" else "CAMERA_OFF")
+    }
+
+    fun switchCamera(): Boolean {
+        val capturer = activeCameraCapturer ?: return false
+        return try {
+            capturer.switchCamera(null)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun stopVideoCall() {
+        localVideoTrack?.setEnabled(false)
+        stopVideoCapture()
+        listener.onStateChanged("VIDEO_STOPPED")
+    }
+
+    private fun stopVideoCapture() {
+        try { videoCapturer?.stopCapture() } catch (_: Exception) { }
+        try { videoSender?.setTrack(null, false) } catch (_: Exception) { }
+        localVideoTrack?.let { track ->
+            localRenderer?.let(track::removeSink)
+            track.dispose()
+        }
+        videoSource?.dispose()
+        videoCapturer?.dispose()
+        surfaceTextureHelper?.dispose()
+        localVideoTrack = null
+        videoSource = null
+        videoCapturer = null
+        activeCameraCapturer = null
+        videoSender = null
+        surfaceTextureHelper = null
     }
 
     /** Apply an offer/answer JSON copied directly between the two devices. */
@@ -135,6 +324,17 @@ class WebRtcP2PTransport(
         dataChannel?.unregisterObserver()
         dataChannel?.close()
         dataChannel?.dispose()
+        localAudioTrack?.setEnabled(false)
+        localAudioTrack?.dispose()
+        audioSource?.dispose()
+        stopVideoCapture()
+        remoteVideoTrack?.let { track -> remoteRenderer?.let(track::removeSink) }
+        localRenderer?.release()
+        remoteRenderer?.release()
+        localRenderer = null
+        remoteRenderer = null
+        audioManager.mode = previousAudioMode ?: AudioManager.MODE_NORMAL
+        audioManager.isSpeakerphoneOn = previousSpeakerphone ?: false
         peerConnection?.close()
         peerConnection?.dispose()
         listener.onStateChanged("CLOSED")
@@ -218,6 +418,11 @@ class WebRtcP2PTransport(
         private const val MAX_MESSAGE_BYTES = 256 * 1024
         private const val MAX_BUFFERED_AMOUNT = 512L * 1024L
         @Volatile private var factoryInstance: PeerConnectionFactory? = null
+        @Volatile private var eglInstance: EglBase? = null
+        private fun sharedEglContext(): EglBase.Context =
+            eglInstance?.eglBaseContext ?: synchronized(this) {
+                eglInstance?.eglBaseContext ?: EglBase.create().also { eglInstance = it }.eglBaseContext
+            }
 
         private fun sharedFactory(context: Context): PeerConnectionFactory =
             factoryInstance ?: synchronized(this) {

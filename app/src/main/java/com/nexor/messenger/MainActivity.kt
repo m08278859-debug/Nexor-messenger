@@ -46,6 +46,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -117,7 +118,6 @@ private fun NexorApp(
     var nickname by remember { mutableStateOf(initialProfile?.nickname.orEmpty()) }
     var userId by remember { mutableStateOf(initialProfile?.userId.orEmpty()) }
     var nicknameInput by remember { mutableStateOf("") }
-    var phoneNumberInput by remember { mutableStateOf("") }
 
     if (userId.isBlank() || nickname.isBlank()) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
@@ -143,34 +143,22 @@ private fun NexorApp(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None)
             )
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = phoneNumberInput,
-                onValueChange = { phoneNumberInput = it.filter { ch -> ch.isDigit() || ch == '+' || ch == ' ' || ch == '-' || ch == '(' || ch == ')' }.take(24) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Номер телефона (необязательно)") },
-                placeholder = { Text("+49 123 456789") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
-            )
-            Text("Номер пока сохраняется только на этом устройстве. Поиск людей и звонки по номеру ещё не подключены.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = {
                     val clean = nicknameInput.trim()
-                    val phone = phoneNumberInput.trim().takeIf { it.isNotBlank() }
-                    if (ProfileRules.isValidNickname(clean) && (phone == null || ProfileRules.isValidOptionalPhone(phone))) {
+                    if (ProfileRules.isValidNickname(clean)) {
                         val profile = UserProfile(
                             clean,
                             UUID.randomUUID().toString().replace("-", "").take(12).uppercase(),
-                            phone
+                            null
                         )
                         onSaveProfile(profile)
                         nickname = profile.nickname
                         userId = profile.userId
                     }
                 },
-                enabled = ProfileRules.isValidNickname(nicknameInput.trim()) && (phoneNumberInput.isBlank() || ProfileRules.isValidOptionalPhone(phoneNumberInput.trim())),
+                enabled = ProfileRules.isValidNickname(nicknameInput.trim()),
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Создать профиль") }
             Spacer(Modifier.height(12.dp))
@@ -181,17 +169,35 @@ private fun NexorApp(
             )
         }
     } else {
-        HomeScreen(nickname, userId, adminStore, trustedContactStore, initialInviteId) {
-            onResetProfile()
-            nickname = ""
-            userId = ""
-            nicknameInput = ""
-        }
+        HomeScreen(
+            nickname = nickname,
+            userId = userId,
+            initialPhoneNumber = initialProfile?.phoneNumber.orEmpty(),
+            onSavePhoneNumber = { phone -> onSaveProfile(UserProfile(nickname, userId, phone)) },
+            adminStore = adminStore,
+            trustedContactStore = trustedContactStore,
+            initialInviteId = initialInviteId,
+            onReset = {
+                onResetProfile()
+                nickname = ""
+                userId = ""
+                nicknameInput = ""
+            }
+        )
     }
 }
 
 @Composable
-private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCredentialStore, trustedContactStore: TrustedContactStore, initialInviteId: String, onReset: () -> Unit) {
+private fun HomeScreen(
+    nickname: String,
+    userId: String,
+    initialPhoneNumber: String,
+    onSavePhoneNumber: (String?) -> Unit,
+    adminStore: AdminCredentialStore,
+    trustedContactStore: TrustedContactStore,
+    initialInviteId: String,
+    onReset: () -> Unit
+) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var contactIdInput by remember { mutableStateOf(initialInviteId) }
     var contactLookupMessage by remember { mutableStateOf(if (initialInviteId.isNotBlank()) "Приглашение получено от Nexter ID: $initialInviteId" else "") }
@@ -234,6 +240,12 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var attachmentToSave by remember { mutableStateOf<ChatAttachment?>(null) }
     var receivedFileToSave by remember { mutableStateOf<File?>(null) }
     var fileTransferProgress by remember { mutableStateOf<String?>(null) }
+    var audioCallStatus by remember { mutableStateOf("Аудиозвонок не активен.") }
+    var audioPrepared by remember { mutableStateOf(false) }
+    var videoPrepared by remember { mutableStateOf(false) }
+    var videoCameraEnabled by remember { mutableStateOf(true) }
+    var remoteVideoReady by remember { mutableStateOf(false) }
+    var videoCallStatus by remember { mutableStateOf("Видеозвонок не активен.") }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val appContext = LocalContext.current.applicationContext
     val fileTransferReceiver = remember(appContext) { P2PFileTransferReceiver(File(appContext.filesDir, "received_files")) }
@@ -290,6 +302,8 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     val avatarPrefs = remember(appContext) { appContext.getSharedPreferences("nexter_profile_ui", Context.MODE_PRIVATE) }
     val profilePrefs = remember(appContext) { appContext.getSharedPreferences("nexter_profile_details", Context.MODE_PRIVATE) }
     var profileDescription by remember { mutableStateOf(profilePrefs.getString("description", "").orEmpty()) }
+    var profilePhone by remember { mutableStateOf(initialPhoneNumber) }
+    var profilePhoneStatus by remember { mutableStateOf("Номер не обязателен. Пока хранится только на этом устройстве.") }
     if (avatarUri.isEmpty()) avatarUri = avatarPrefs.getString("avatar_uri", "").orEmpty()
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -328,6 +342,31 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         notificationStatus = if (granted) "Уведомления разрешены." else "Разрешение на уведомления не выдано."
+    }
+    val microphonePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val session = p2pSession
+        if (granted && session != null) {
+            audioPrepared = session.prepareAudioCall()
+            audioCallStatus = if (audioPrepared) "Микрофон готов. Теперь можно создать аудио-предложение." else "Не удалось подготовить микрофон."
+        } else {
+            audioPrepared = false
+            audioCallStatus = "Доступ к микрофону не предоставлен."
+        }
+    }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val session = p2pSession
+        if (granted && session != null) {
+            videoPrepared = session.prepareVideoCall()
+            videoCameraEnabled = videoPrepared
+            videoCallStatus = if (videoPrepared) "Камера готова. Подготовь микрофон и создай видео-предложение." else "Не удалось подготовить камеру."
+        } else {
+            videoPrepared = false
+            videoCallStatus = "Доступ к камере не предоставлен."
+        }
     }
     val attachmentPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -551,6 +590,35 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     maxLines = 4
                 )
                 Text("До 160 символов. Описание хранится на этом устройстве.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Номер телефона (необязательно)", fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    value = profilePhone,
+                    onValueChange = { profilePhone = it.filter { ch -> ch.isDigit() || ch == '+' || ch == ' ' || ch == '-' || ch == '(' || ch == ')' }.take(24) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Международный номер") },
+                    placeholder = { Text("+49 123 456789") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+                )
+                Button(
+                    onClick = {
+                        val normalized = profilePhone.trim().takeIf { it.isNotBlank() }
+                        if (normalized == null || ProfileRules.isValidOptionalPhone(normalized)) {
+                            onSavePhoneNumber(normalized)
+                            profilePhoneStatus = if (normalized == null) "Номер удалён из локального профиля." else "Номер сохранён в зашифрованном локальном профиле."
+                        } else {
+                            profilePhoneStatus = "Проверь формат: нужен международный номер, например +49123456789."
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Сохранить номер") }
+                Text(profilePhoneStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Text("Номер не нужен для входа и сейчас не публикуется: поиск по номеру ещё не подключён.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -892,7 +960,17 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                                     }
                                                 }
                                                 override fun onConnectionState(state: String) {
-                                                    mainHandler.post { p2pStatus = state }
+                                                    mainHandler.post {
+                                                        p2pStatus = state
+                                                        if (state == "REMOTE_VIDEO_TRACK_READY") {
+                                                            remoteVideoReady = true
+                                                            videoCallStatus = "Видеопоток собеседника подключён."
+                                                        }
+                                                        if (state == "VIDEO_STOPPED") {
+                                                            videoPrepared = false
+                                                            remoteVideoReady = false
+                                                        }
+                                                    }
                                                 }
                                                 override fun onMessageReceived(message: ReceivedMessage) {
                                                     mainHandler.post {
@@ -901,6 +979,12 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                                                 formatChatHistory(EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId))
                                                             }
                                                         }
+                                                    }
+                                                }
+                                                override fun onAudioCallEnded() {
+                                                    mainHandler.post {
+                                                        audioPrepared = false
+                                                        audioCallStatus = "Собеседник завершил аудиозвонок."
                                                     }
                                                 }
                                                 override fun onFileTransferPayload(frame: String) {
@@ -958,12 +1042,108 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (p2pCreating) "Создаю соединение…" else if (p2pSession == null) "Подключиться к выбранному контакту" else "Переподключить P2P") }
                 if (p2pSession != null) {
+                    OutlinedButton(
+                        onClick = {
+                            if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                audioPrepared = p2pSession?.prepareAudioCall() == true
+                                audioCallStatus = if (audioPrepared) "Микрофон готов." else "Не удалось подготовить микрофон."
+                            } else microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (audioPrepared) "Микрофон подготовлен" else "Разрешить микрофон для аудиозвонка") }
+                    Button(
+                        onClick = {
+                            val started = p2pSession?.startAudioCall() == true
+                            audioCallStatus = if (started) "Создано новое SDP-предложение с аудио. Передай его собеседнику." else "Сначала подготовь микрофон."
+                        },
+                        enabled = audioPrepared && p2pStatus == "DATA_CHANNEL_OPEN",
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Начать аудиозвонок / создать offer") }
+                    OutlinedButton(
+                        onClick = {
+                            val notified = p2pSession?.endAudioCall() == true
+                            audioPrepared = false
+                            audioCallStatus = if (notified) "Запрос завершения звонка отправлен собеседнику." else "Микрофон выключен локально, но уведомить собеседника не удалось."
+                        },
+                        enabled = audioPrepared,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Выключить микрофон") }
+                    Text(audioCallStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                    OutlinedButton(
+                        onClick = {
+                            if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                videoPrepared = p2pSession?.prepareVideoCall() == true
+                                videoCameraEnabled = videoPrepared
+                                videoCallStatus = if (videoPrepared) "Камера готова. Подготовь микрофон и создай видео-предложение." else "Не удалось подготовить камеру."
+                            } else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (videoPrepared) "Камера подготовлена" else "Разрешить камеру для видеозвонка") }
+                    Button(
+                        onClick = {
+                            val started = p2pSession?.startVideoCall() == true
+                            videoCallStatus = if (started) "Создано SDP-предложение с аудио и видео. Передай его собеседнику." else "Сначала подготовь камеру."
+                        },
+                        enabled = videoPrepared && audioPrepared && p2pStatus == "DATA_CHANNEL_OPEN",
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Начать видеозвонок / создать offer") }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                videoCameraEnabled = !videoCameraEnabled
+                                p2pSession?.setCameraEnabled(videoCameraEnabled)
+                            },
+                            enabled = videoPrepared,
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (videoCameraEnabled) "Выключить камеру" else "Включить камеру") }
+                        OutlinedButton(
+                            onClick = {
+                                val switched = p2pSession?.switchCamera() == true
+                                videoCallStatus = if (switched) "Переключение камеры запрошено." else "Не удалось переключить камеру."
+                            },
+                            enabled = videoPrepared,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Сменить камеру") }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            p2pSession?.stopVideoCall()
+                            videoPrepared = false
+                            remoteVideoReady = false
+                            videoCallStatus = "Видеокамера выключена."
+                        },
+                        enabled = videoPrepared,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Завершить видеопередачу") }
+                    if (videoPrepared || remoteVideoReady) {
+                        Text("Видео собеседника", fontWeight = FontWeight.SemiBold)
+                        AndroidView(
+                            factory = { context -> p2pSession!!.createVideoRenderer(context, false) },
+                            modifier = Modifier.fillMaxWidth().height(220.dp)
+                        )
+                        if (videoPrepared) {
+                            Text("Твоё изображение", fontWeight = FontWeight.SemiBold)
+                            AndroidView(
+                                factory = { context -> p2pSession!!.createVideoRenderer(context, true) },
+                                modifier = Modifier.fillMaxWidth().height(140.dp)
+                            )
+                        }
+                    }
+                    Text(videoCallStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                     if (localPeerDescription.isNotBlank()) {
                         Text("Твой код подключения (скопируй и отправь собеседнику):", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         SelectionContainer { Text(localPeerDescription, fontSize = 10.sp, color = MaterialTheme.colorScheme.primary) }
                     }
                     OutlinedButton(
                         onClick = {
+                            if (remotePeerDescription.contains("m=audio") && !audioPrepared) {
+                                p2pError = "Сначала разреши микрофон и подготовь аудиозвонок, затем прими аудио-предложение."
+                                return@OutlinedButton
+                            }
+                            if (remotePeerDescription.contains("m=video") && !videoPrepared) {
+                                p2pError = "Для двустороннего видеозвонка сначала разреши камеру и подготовь видео."
+                                return@OutlinedButton
+                            }
                             val accepted = p2pSession?.applyRemoteDescription(remotePeerDescription.trim()) == true
                             p2pError = if (accepted) "" else "Не удалось принять описание. Проверь полный JSON от собеседника."
                         },
