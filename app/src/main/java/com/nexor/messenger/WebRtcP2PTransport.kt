@@ -213,20 +213,20 @@ class WebRtcP2PTransport(
                 ?: throw IllegalStateException("Камера не найдена.")
             val capturer = enumerator.createCapturer(cameraName, null)
                 ?: throw IllegalStateException("Не удалось открыть камеру.")
+            videoCapturer = capturer
+            activeCameraCapturer = capturer as? CameraVideoCapturer
             val helper = SurfaceTextureHelper.create("NexorCameraCapture", sharedEglContext())
                 ?: throw IllegalStateException("Не удалось подготовить видеопоток.")
+            surfaceTextureHelper = helper
             val source = sharedFactory(appContext).createVideoSource(capturer.isScreencast)
+            videoSource = source
             capturer.initialize(helper, appContext, source.capturerObserver)
             capturer.startCapture(1280, 720, 30)
             val track = sharedFactory(appContext).createVideoTrack("nexor-video-" + System.currentTimeMillis(), source)
+            localVideoTrack = track
             track.setEnabled(true)
             val sender = peerConnection?.addTrack(track, listOf("nexor-video"))
                 ?: throw IllegalStateException("Не удалось добавить видеодорожку WebRTC.")
-            videoCapturer = capturer
-            activeCameraCapturer = capturer as? CameraVideoCapturer
-            surfaceTextureHelper = helper
-            videoSource = source
-            localVideoTrack = track
             videoSender = sender
             localRenderer?.let(track::addSink)
             listener.onStateChanged("VIDEO_READY")
