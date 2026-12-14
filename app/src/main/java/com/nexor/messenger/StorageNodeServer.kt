@@ -110,6 +110,10 @@ internal class StorageNodeServer(
                     "PUT" -> {
                         val length = body.size.toLong()
                         val bytes = body
+                        if (sha256(bytes) != id) {
+                            respond(client, 400, "Bad Request", """{"error":"chunk_id_must_match_sha256"}""")
+                            return
+                        }
                         synchronized(directory) {
                             val oldSize = if (target.isFile) target.length() else 0L
                             if (usedBytes() - oldSize + length > quotaBytes ||
