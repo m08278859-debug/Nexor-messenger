@@ -13,7 +13,7 @@ function decodeBase64(value) {
 }
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-export function createStorageNodeTransfer({ pool, registry, users, authenticate, readJson, send, now = () => Date.now() }) {
+export function createStorageNodeTransfer({ pool, registry, users, authenticate, readJson, send, allowRequest = () => true, now = () => Date.now() }) {
   async function migrate() {
     await pool.query(`
       CREATE TABLE IF NOT EXISTS storage_objects (
@@ -203,6 +203,11 @@ export function createStorageNodeTransfer({ pool, registry, users, authenticate,
         return true;
       }
       return false;
+    }
+
+    if (!allowRequest(userId)) {
+      send(response, 429, { error: "Rate limit exceeded" });
+      return true;
     }
 
     if (request.method === "POST" && path === "/v1/storage/objects") {
