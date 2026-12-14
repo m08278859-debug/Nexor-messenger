@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createB2ClientFromEnv, createB2Storage } from "./b2-storage.mjs";
-import { validateEnvelope, DEFAULT_TTL_SECONDS, FREE_TIER_STORAGE_BYTES, MAX_ENVELOPE_BYTES } from "./queue-policy.mjs";
+import { validateEnvelope, validateDeliveryWindow, DEFAULT_TTL_SECONDS, FREE_TIER_STORAGE_BYTES, MAX_ENVELOPE_BYTES } from "./queue-policy.mjs";
 import { Pool } from "pg";
 
 const MAX_BODY_BYTES = MAX_ENVELOPE_BYTES * 4 / 3 + 64 * 1024;
@@ -90,11 +90,13 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
         size_bytes BIGINT NOT NULL CHECK (size_bytes > 0),
         sha256 CHAR(64) NOT NULL,
         expires_at TIMESTAMPTZ NOT NULL,
+        deliver_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         status VARCHAR(16) NOT NULL CHECK (status IN ('uploading','ready')),
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE relay_envelopes ADD COLUMN IF NOT EXISTS deliver_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
       CREATE INDEX IF NOT EXISTS relay_mailbox_idx
-        ON relay_envelopes(recipient_id, status, expires_at);
+        ON relay_envelopes(recipient_id, status, deliver_at, expires_at);
       CREATE INDEX IF NOT EXISTS relay_expiry_idx
         ON relay_envelopes(expires_at);
     `);
@@ -110,12 +112,15 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
       throw Object.assign(new Error("Recipient is not provisioned for fallback delivery"), { status: 404 });
     }
     const ciphertext = decodeBase64(body?.ciphertextBase64);
-    const expiresAt = Number(body?.expiresAt ?? (now() + DEFAULT_TTL_SECONDS * 1000));
-    if (expiresAt > now() + DEFAULT_TTL_SECONDS * 1000) {
+    const currentTime = now();
+    const expiresAt = Number(body?.expiresAt ?? (currentTime + DEFAULT_TTL_SECONDS * 1000));
+    const scheduledAt = Number(body?.scheduledAt ?? currentTime);
+    if (expiresAt > currentTime + DEFAULT_TTL_SECONDS * 1000) {
       throw Object.assign(new Error("Expiry exceeds the configured seven-day TTL"), { status: 400 });
     }
     try {
-      validateEnvelope({ id, ciphertext, expiresAt }, now());
+      validateEnvelope({ id, ciphertext, expiresAt }, currentTime);
+      validateDeliveryWindow({ scheduledAt, expiresAt }, currentTime);
     } catch (error) {
       error.status = 400;
       throw error;
@@ -126,10 +131,11 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
     try {
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(781923104)");
-      const prior = await client.query("SELECT sender_id, recipient_id, sha256, status FROM relay_envelopes WHERE id=$1", [id]);
+      const prior = await client.query("SELECT sender_id, recipient_id, sha256, status, deliver_at FROM relay_envelopes WHERE id=$1", [id]);
       if (prior.rowCount) {
         const row = prior.rows[0];
-        if (row.sender_id !== senderId || row.recipient_id !== recipientId || row.sha256 !== sha256) {
+        if (row.sender_id !== senderId || row.recipient_id !== recipientId || row.sha256 !== sha256 ||
+            new Date(row.deliver_at).getTime() !== scheduledAt) {
           throw Object.assign(new Error("Message ID collision"), { status: 409 });
         }
         await client.query("COMMIT");
@@ -145,8 +151,8 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
         throw Object.assign(new Error("Temporary fallback storage is full; keep the local pending message"), { status: 507 });
       }
       await client.query(
-        "INSERT INTO relay_envelopes(id,sender_id,recipient_id,size_bytes,sha256,expires_at,status) VALUES($1,$2,$3,$4,$5,to_timestamp($6 / 1000.0),'uploading')",
-        [id, senderId, recipientId, ciphertext.byteLength, sha256, expiresAt]
+        "INSERT INTO relay_envelopes(id,sender_id,recipient_id,size_bytes,sha256,expires_at,deliver_at,status) VALUES($1,$2,$3,$4,$5,to_timestamp($6 / 1000.0),to_timestamp($7 / 1000.0),'uploading')",
+        [id, senderId, recipientId, ciphertext.byteLength, sha256, expiresAt, scheduledAt]
       );
       await client.query("COMMIT");
       reserved = true;
@@ -167,16 +173,17 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
         throw error;
       }
     }
-    return { id, queued: true, duplicate: false, sha256 };
+    return { id, queued: true, duplicate: false, sha256, scheduledAt };
   }
 
   async function fetchEnvelope(recipientId, id) {
     const row = await pool.query(
-      "SELECT id,sha256,expires_at FROM relay_envelopes WHERE id=$1 AND recipient_id=$2 AND status='ready'",
+      "SELECT id,sha256,expires_at,deliver_at FROM relay_envelopes WHERE id=$1 AND recipient_id=$2 AND status='ready'",
       [id, recipientId]
     );
     if (!row.rowCount) return null;
     const item = row.rows[0];
+    if (new Date(item.deliver_at).getTime() > now()) return null;
     if (new Date(item.expires_at).getTime() <= now()) {
       await storage.deleteEnvelope(id);
       await pool.query("DELETE FROM relay_envelopes WHERE id=$1", [id]);
@@ -253,7 +260,7 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
       }
       if (request.method === "GET" && url.pathname === "/v1/mailbox") {
         const rows = await pool.query(
-          "SELECT id FROM relay_envelopes WHERE recipient_id=$1 AND status='ready' AND expires_at>NOW() ORDER BY created_at ASC LIMIT $2",
+          "SELECT id FROM relay_envelopes WHERE recipient_id=$1 AND status='ready' AND deliver_at<=NOW() AND expires_at>NOW() ORDER BY deliver_at ASC, created_at ASC LIMIT $2",
           [userId, MAX_BATCH]
         );
         const envelopes = [];
