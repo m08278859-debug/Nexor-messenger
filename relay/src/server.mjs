@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createStorageNodeRegistry, normalizeStorageRole } from "./storage-node-registry.mjs";
+import { createStorageNodeTransfer } from "./storage-node-transfer.mjs";
 import { createB2ClientFromEnv, createB2Storage } from "./b2-storage.mjs";
 import { validateEnvelope, validateDeliveryWindow, DEFAULT_TTL_SECONDS, FREE_TIER_STORAGE_BYTES, MAX_ENVELOPE_BYTES } from "./queue-policy.mjs";
 import { Pool } from "pg";
@@ -105,6 +106,7 @@ function decodeBase64(value) {
 export function createRelayServer({ storage, pool, users, roles = new Map(), storageNodes = null, now = () => Date.now() }) {
   if (!storage || !pool || !users) throw new TypeError("storage, PostgreSQL pool, and user token map are required");
   const nodeRegistry = storageNodes ?? createStorageNodeRegistry({ pool, roles, now });
+  const nodeTransfer = createStorageNodeTransfer({ pool, registry: nodeRegistry, users, authenticate, readJson, send, now });
 
   async function migrate() {
     await pool.query(`
@@ -126,6 +128,7 @@ export function createRelayServer({ storage, pool, users, roles = new Map(), sto
         ON relay_envelopes(expires_at);
     `);
     await nodeRegistry.migrate();
+    await nodeTransfer.migrate();
   }
 
   async function enqueue(senderId, body) {
@@ -273,6 +276,7 @@ export function createRelayServer({ storage, pool, users, roles = new Map(), sto
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url ?? "/", "http://localhost");
+      if (await nodeTransfer.handle(request, response)) return;
       if (request.method === "GET" && url.pathname === "/health") {
         return send(response, 200, { ok: true, service: "nexor-p2p-fallback" });
       }
