@@ -46,6 +46,8 @@ class P2PMessageSession(
     @Volatile private var olmSessionId: String? =
         restoredHandshake?.sessionId ?: sessionStore.loadConversationSession(conversationId)
     @Volatile private var pendingFirstFrame: String? = restoredHandshake?.frame
+    private var pendingFileTransferPlainFrame: String? = null
+    private var pendingFileTransferEncryptedFrame: String? = null
     private val transport = WebRtcP2PTransport(
         context = context,
         initiator = initiator,
@@ -106,9 +108,19 @@ class P2PMessageSession(
     fun sendFileTransferFrame(frame: String): Boolean {
         require(frame.isNotBlank()) { "Пустой кадр передачи файла." }
         val sessionId = olmSessionId ?: return false
-        val payload = JSONObject().put("kind", "file_transfer").put("frame", frame).toString()
-        val encrypted = olm.encryptMessage(sessionId, payload)
-        return transport.sendText(MessageWireFrameCodec.encodeOlm(encrypted))
+        if (pendingFileTransferPlainFrame != frame) {
+            if (pendingFileTransferPlainFrame != null) return false
+            val payload = JSONObject().put("kind", "file_transfer").put("frame", frame).toString()
+            val encrypted = olm.encryptMessage(sessionId, payload)
+            pendingFileTransferPlainFrame = frame
+            pendingFileTransferEncryptedFrame = MessageWireFrameCodec.encodeOlm(encrypted)
+        }
+        val accepted = transport.sendText(pendingFileTransferEncryptedFrame ?: return false)
+        if (accepted) {
+            pendingFileTransferPlainFrame = null
+            pendingFileTransferEncryptedFrame = null
+        }
+        return accepted
     }
 
     @Synchronized
