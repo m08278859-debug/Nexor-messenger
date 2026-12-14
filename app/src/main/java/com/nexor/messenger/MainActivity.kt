@@ -234,6 +234,7 @@ private fun HomeScreen(
     var contributionGb by remember { mutableStateOf(if (savedContribution.gigabytes > 0.0) savedContribution.gigabytes.toString() else "1.0") }
     var contributionEnabled by remember { mutableStateOf(savedContribution.enabled) }
     var contributionRole by remember { mutableStateOf(savedContribution.role) }
+    var storageConsentDialog by remember { mutableStateOf(false) }
     var contributionNodeId by remember { mutableStateOf(savedContribution.nodeId.orEmpty()) }
     var contributionStatus by remember { mutableStateOf(
         if (savedContribution.enabled && initialNodeRuntime.running) "Сервер Nexor запущен на этом устройстве."
@@ -537,6 +538,28 @@ private fun HomeScreen(
             }
         )
     }
+    if (storageConsentDialog) {
+        AlertDialog(
+            onDismissRequest = { storageConsentDialog = false },
+            title = { Text("Помочь серверам Nexor?") },
+            text = {
+                Text("Вы выделите ровно 1 ГиБ под временные зашифрованные блоки сообщений. Nexor не будет заполнять память случайными данными и не будет читать фотографии или личные файлы. Место займут только реальные данные, если общая сеть хранения будет подключена. Сейчас автоматическая передача между телефонами ещё не работает. Для доступа к чатам участие обязательно; отказаться можно, но чаты останутся закрыты.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    storageConsentDialog = false
+                    if (contributionStore.maxSafeContributionGiB() < 1.0) {
+                        contributionStatus = "Недостаточно свободного места. Nexor оставляет минимум 1 ГиБ свободным для телефона."
+                    } else {
+                        applyStorageContribution(1.0, StorageContributorRole.USER)
+                    }
+                }) { Text("ОК, выделить 1 ГиБ") }
+            },
+            dismissButton = {
+                TextButton(onClick = { storageConsentDialog = false }) { Text("Не сейчас") }
+            }
+        )
+    }
     if (!contributionEnabled || !nodeRunning) {
         Column(Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
             Text("NEXOR · УЗЕЛ ХРАНЕНИЯ", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
@@ -565,12 +588,11 @@ private fun HomeScreen(
             Spacer(Modifier.height(12.dp))
             Button(
                 onClick = {
-                    if (contributionStore.maxSafeContributionGiB() < 1.0) {
-                        contributionStatus = "Недостаточно свободного места. Nexor оставляет минимум 1 ГиБ свободным для телефона."
+                    val role = contributionRole
+                    if (role == StorageContributorRole.USER) {
+                        storageConsentDialog = true
                     } else {
-                        val role = contributionRole
-                        val amount = if (role == StorageContributorRole.USER) 1.0
-                            else contributionGb.replace(',', '.').toDoubleOrNull() ?: 1.0
+                        val amount = contributionGb.replace(',', '.').toDoubleOrNull() ?: 1.0
                         applyStorageContribution(amount, role)
                     }
                 },
