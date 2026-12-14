@@ -281,7 +281,7 @@ export function createStorageNodeTransfer({ pool, registry, users, authenticate,
 
     if (request.method === "GET" && path === "/v1/storage/mailbox") {
       const result = await pool.query(
-        "SELECT object_id AS id,sha256,total_bytes FROM storage_objects WHERE recipient_id=$1 AND status='ready' AND expires_at>NOW() ORDER BY created_at LIMIT 20",
+        "SELECT object_id AS id,sha256,total_bytes FROM storage_objects WHERE recipient_id=$1 AND status IN ('ready','downloading','downloaded') AND expires_at>NOW() ORDER BY created_at LIMIT 20",
         [userId]
       );
       send(response, 200, { objects: result.rows.map(row => ({ id: row.id, sha256: row.sha256, bytes: Number(row.total_bytes) })) });
