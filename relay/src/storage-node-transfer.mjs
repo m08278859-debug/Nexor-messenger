@@ -12,6 +12,32 @@ function decodeBase64(value) {
   return Buffer.from(value, "base64");
 }
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+export function splitCiphertextForPlacement(ciphertext, allocations) {
+  if (!(ciphertext instanceof Uint8Array) || ciphertext.length === 0 || !Array.isArray(allocations)) {
+    throw new TypeError("Ciphertext and placement allocations are required");
+  }
+  const total = allocations.reduce((sum, item) => {
+    if (!item || typeof item.nodeId !== "string" || !Number.isSafeInteger(item.bytes) || item.bytes <= 0) {
+      throw new TypeError("Invalid storage placement allocation");
+    }
+    return sum + item.bytes;
+  }, 0);
+  if (total !== ciphertext.length) throw new RangeError("Placement size does not match ciphertext length");
+  const chunks = [];
+  let offset = 0;
+  for (const allocation of allocations) {
+    let remaining = allocation.bytes;
+    while (remaining > 0) {
+      const size = Math.min(MAX_CHUNK_BYTES, remaining);
+      const bytes = Buffer.from(ciphertext.subarray(offset, offset + size));
+      chunks.push({ nodeId: allocation.nodeId, bytes, chunkId: sha256(bytes) });
+      offset += size;
+      remaining -= size;
+    }
+  }
+  return chunks;
+}
+
 
 export function createStorageNodeTransfer({ pool, registry, users, authenticate, readJson, send, allowRequest = () => true, now = () => Date.now() }) {
   async function migrate() {
@@ -237,22 +263,7 @@ export function createStorageNodeTransfer({ pool, registry, users, authenticate,
       }
       const placement = await registry.reservePlacement(userId, ciphertext.length);
       if (!placement) { send(response, 507, { error: "Insufficient online community storage capacity" }); return true; }
-      const parts = [];
-      for (const allocation of placement.allocations) {
-        let offset = 0;
-        while (offset < allocation.bytes) {
-          const size = Math.min(MAX_CHUNK_BYTES, allocation.bytes - offset);
-          parts.push({ nodeId: allocation.nodeId, bytes: size });
-          offset += size;
-        }
-      }
-      const chunks = [];
-      let sourceOffset = 0;
-      for (const part of parts) {
-        const bytes = ciphertext.subarray(sourceOffset, sourceOffset + part.bytes);
-        sourceOffset += part.bytes;
-        chunks.push({ nodeId: part.nodeId, bytes, chunkId: sha256(bytes) });
-      }
+      const chunks = splitCiphertextForPlacement(ciphertext, placement.allocations);
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
