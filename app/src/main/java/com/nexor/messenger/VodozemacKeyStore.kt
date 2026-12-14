@@ -15,8 +15,8 @@ import javax.crypto.spec.GCMParameterSpec
  * Wraps the vodozemac pickle-encryption key with an AES-GCM key held by Android
  * Keystore. Only the wrapped bytes are persisted in app-private preferences.
  *
- * The returned 32-byte value exists in process memory for the duration of a
- * native call; callers must not log it or send it over the network.
+ * V2 records authenticate their purpose/version with GCM AAD. Legacy V1 wrapped
+ * keys remain readable so existing Olm accounts and sessions are not discarded.
  */
 class VodozemacKeyStore(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
@@ -29,7 +29,7 @@ class VodozemacKeyStore(context: Context) {
         val wrapped = preferences.getString(WRAPPED_KEY, null)
         if (wrapped != null) return decrypt(Base64.decode(wrapped, Base64.NO_WRAP))
 
-        val raw = ByteArray(32).also(SecureRandom()::nextBytes)
+        val raw = ByteArray(PICKLE_KEY_BYTES).also(SecureRandom()::nextBytes)
         val encrypted = encrypt(raw)
         check(preferences.edit().putString(WRAPPED_KEY, Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit()) {
             "Unable to persist the encrypted vodozemac key"
@@ -38,18 +38,36 @@ class VodozemacKeyStore(context: Context) {
     }
 
     private fun encrypt(plaintext: ByteArray): ByteArray {
+        require(plaintext.size == PICKLE_KEY_BYTES)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateWrappingKey())
+        cipher.updateAAD(V2_AAD)
         val ciphertext = cipher.doFinal(plaintext)
-        return cipher.iv + ciphertext
+        return V2_MAGIC + cipher.iv + ciphertext
     }
 
     private fun decrypt(payload: ByteArray): ByteArray {
-        require(payload.size > GCM_IV_BYTES) { "Invalid encrypted vodozemac key record" }
-        val iv = payload.copyOfRange(0, GCM_IV_BYTES)
-        val ciphertext = payload.copyOfRange(GCM_IV_BYTES, payload.size)
+        val isV2 = payload.size >= V2_MAGIC.size && payload.copyOfRange(0, V2_MAGIC.size).contentEquals(V2_MAGIC)
+        val iv: ByteArray
+        val ciphertext: ByteArray
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateWrappingKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        if (isV2) {
+            require(payload.size > V2_MAGIC.size + GCM_IV_BYTES + GCM_TAG_BYTES) {
+                "Invalid encrypted vodozemac key record"
+            }
+            iv = payload.copyOfRange(V2_MAGIC.size, V2_MAGIC.size + GCM_IV_BYTES)
+            ciphertext = payload.copyOfRange(V2_MAGIC.size + GCM_IV_BYTES, payload.size)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateWrappingKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            cipher.updateAAD(V2_AAD)
+        } else {
+            // Legacy V1 layout: [12-byte IV][ciphertext + GCM tag].
+            require(payload.size > GCM_IV_BYTES + GCM_TAG_BYTES) {
+                "Invalid legacy encrypted vodozemac key record"
+            }
+            iv = payload.copyOfRange(0, GCM_IV_BYTES)
+            ciphertext = payload.copyOfRange(GCM_IV_BYTES, payload.size)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateWrappingKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        }
         return cipher.doFinal(ciphertext).also {
             check(it.size == PICKLE_KEY_BYTES) { "Invalid vodozemac pickle key length" }
         }
@@ -82,6 +100,9 @@ class VodozemacKeyStore(context: Context) {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val GCM_IV_BYTES = 12
         const val GCM_TAG_BITS = 128
+        const val GCM_TAG_BYTES = 16
         const val PICKLE_KEY_BYTES = 32
+        val V2_MAGIC = byteArrayOf(0x4e, 0x58, 0x4b, 0x32) // "NXK2"
+        val V2_AAD = "NEXOR_OLM_PICKLE_KEY_V2".toByteArray(Charsets.UTF_8)
     }
 }
