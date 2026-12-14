@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
                         onSaveProfile = store::save,
                         onResetProfile = store::clear,
                         adminStore = AdminCredentialStore(applicationContext),
+                        moderatorStore = ModeratorCredentialStore(applicationContext),
                         trustedContactStore = TrustedContactStore(applicationContext)
                     )
                 }
@@ -113,6 +114,7 @@ private fun NexorApp(
     onSaveProfile: (UserProfile) -> Unit,
     onResetProfile: () -> Unit,
     adminStore: AdminCredentialStore,
+    moderatorStore: ModeratorCredentialStore,
     trustedContactStore: TrustedContactStore
 ) {
     var nickname by remember { mutableStateOf(initialProfile?.nickname.orEmpty()) }
@@ -175,6 +177,7 @@ private fun NexorApp(
             initialPhoneNumber = initialProfile?.phoneNumber.orEmpty(),
             onSavePhoneNumber = { phone -> onSaveProfile(UserProfile(nickname, userId, phone)) },
             adminStore = adminStore,
+            moderatorStore = moderatorStore,
             trustedContactStore = trustedContactStore,
             initialInviteId = initialInviteId,
             onReset = {
@@ -194,6 +197,7 @@ private fun HomeScreen(
     initialPhoneNumber: String,
     onSavePhoneNumber: (String?) -> Unit,
     adminStore: AdminCredentialStore,
+    moderatorStore: ModeratorCredentialStore,
     trustedContactStore: TrustedContactStore,
     initialInviteId: String,
     onReset: () -> Unit
@@ -208,6 +212,19 @@ private fun HomeScreen(
     var adminConfigured by remember { mutableStateOf(adminStore.isConfigured()) }
     var adminError by remember { mutableStateOf("") }
     var adminUnlocked by remember { mutableStateOf(false) }
+    var moderatorDialog by remember { mutableStateOf(false) }
+    var moderatorSetupDialog by remember { mutableStateOf(false) }
+    var moderatorPassword by remember { mutableStateOf("") }
+    var moderatorConfirmPassword by remember { mutableStateOf("") }
+    var moderatorConfigured by remember { mutableStateOf(moderatorStore.isConfigured()) }
+    var moderatorUnlocked by remember { mutableStateOf(false) }
+    var moderatorError by remember { mutableStateOf("") }
+    val contributionStore = remember(appContext) { StorageContributionStore(appContext) }
+    val savedContribution = remember(appContext) { contributionStore.read() }
+    var contributionGb by remember { mutableStateOf(if (savedContribution.gigabytes > 0) savedContribution.gigabytes.toString() else "5") }
+    var contributionEnabled by remember { mutableStateOf(savedContribution.enabled) }
+    var contributionNodeId by remember { mutableStateOf(savedContribution.nodeId.orEmpty()) }
+    var contributionStatus by remember { mutableStateOf(if (savedContribution.enabled) "Пожертвование сохранено на устройстве; сетевой узел ещё не запущен." else "Память не предоставляется.") }
     var safetyDraft by remember { mutableStateOf("") }
     var safetyReport by remember { mutableStateOf<List<String>?>(null) }
     var transparencyExpanded by remember { mutableStateOf(false) }
