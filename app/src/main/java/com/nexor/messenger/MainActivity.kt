@@ -624,7 +624,7 @@ private fun HomeScreen(
                         if (moderatorUnlocked) {
                             Text("Ограниченные права модератора. Нет доступа к настройкам владельца и управлению паролями.")
                             Text("Состояние пожертвования: " + if (contributionEnabled) "$contributionGb ГБ заявлено" else "выключено")
-                            Text("Сетевой узел: не активен — служба хранения ещё не развёрнута.")
+                            Text(if (nodeRunning) "Локальный узел хранения активен." else "Локальный узел хранения сейчас остановлен.")
                             OutlinedButton(
                                 onClick = {
                                     coroutineScope.launch {
