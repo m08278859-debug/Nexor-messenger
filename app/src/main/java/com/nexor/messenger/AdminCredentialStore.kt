@@ -8,43 +8,67 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
 /**
- * Local prototype gate for the owner screen.
- * This is not server-side authorization and can be bypassed by a modified APK.
- * Never store or commit the owner's password.
+ * Device-local owner gate. It deliberately has no network client or server dependency.
+ * This only protects the local owner panel; it is not a remote account or server identity.
  */
 class AdminCredentialStore(context: Context) {
-    private val prefs = context.getSharedPreferences("nexor_admin_gate", Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun isConfigured(): Boolean = prefs.contains(SALT_KEY) && prefs.contains(HASH_KEY)
+    @Volatile private var unlocked = false
 
-    fun setPassword(password: CharArray) {
-        require(password.size >= 12) { "Use at least 12 characters" }
-        val salt = ByteArray(SALT_BYTES).also(SecureRandom()::nextBytes)
-        val verifier = derive(password, salt)
-        check(prefs.edit()
-            .putString(SALT_KEY, Base64.encodeToString(salt, Base64.NO_WRAP))
-            .putString(HASH_KEY, Base64.encodeToString(verifier, Base64.NO_WRAP))
-            .commit())
-        password.fill('\u0000')
+    fun isConfigured(): Boolean =
+        prefs.contains(SALT_KEY) && prefs.contains(HASH_KEY)
+
+    @Synchronized
+    fun setup(password: CharArray, confirmation: CharArray) {
+        try {
+            require(password.size >= MIN_PASSWORD_LENGTH) {
+                "Пароль должен содержать не менее 12 символов."
+            }
+            require(password.contentEquals(confirmation)) {
+                "Пароли не совпадают."
+            }
+            check(!isConfigured()) {
+                "Пароль владельца уже создан. Используй вход."
+            }
+            val salt = ByteArray(SALT_BYTES).also(SecureRandom()::nextBytes)
+            val hash = derive(password, salt)
+            val saved = prefs.edit()
+                .putString(SALT_KEY, Base64.encodeToString(salt, Base64.NO_WRAP))
+                .putString(HASH_KEY, Base64.encodeToString(hash, Base64.NO_WRAP))
+                .commit()
+            check(saved) { "Не удалось сохранить пароль на устройстве." }
+            unlocked = true
+        } finally {
+            password.fill('\u0000')
+            confirmation.fill('\u0000')
+        }
     }
 
-    fun verify(password: CharArray): Boolean {
-        val saltText = prefs.getString(SALT_KEY, null) ?: return false
-        val hashText = prefs.getString(HASH_KEY, null) ?: return false
-        return try {
-            val salt = Base64.decode(saltText, Base64.NO_WRAP)
-            val expected = Base64.decode(hashText, Base64.NO_WRAP)
+    @Synchronized
+    fun login(password: CharArray): Boolean {
+        try {
+            require(isConfigured()) { "Сначала создай пароль владельца." }
+            require(password.size >= MIN_PASSWORD_LENGTH) { "Неверный пароль владельца." }
+            val salt = Base64.decode(prefs.getString(SALT_KEY, null), Base64.NO_WRAP)
+            val expected = Base64.decode(prefs.getString(HASH_KEY, null), Base64.NO_WRAP)
             val actual = derive(password, salt)
-            MessageDigest.isEqual(expected, actual)
-        } catch (_: Exception) {
-            false
+            if (!MessageDigest.isEqual(expected, actual)) {
+                throw IllegalStateException("Неверный пароль владельца.")
+            }
+            unlocked = true
+            return true
         } finally {
             password.fill('\u0000')
         }
     }
 
+    fun clearSession() {
+        unlocked = false
+    }
+
     private fun derive(password: CharArray, salt: ByteArray): ByteArray {
-        val spec = PBEKeySpec(password, salt, ITERATIONS, KEY_BITS)
+        val spec = PBEKeySpec(password, salt, PBKDF2_ITERATIONS, HASH_BITS)
         return try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
                 .generateSecret(spec).encoded
@@ -54,10 +78,12 @@ class AdminCredentialStore(context: Context) {
     }
 
     private companion object {
-        const val SALT_KEY = "admin_salt_v1"
-        const val HASH_KEY = "admin_verifier_v1"
+        const val PREFS = "nexor_local_owner_gate"
+        const val SALT_KEY = "owner_password_salt_v1"
+        const val HASH_KEY = "owner_password_hash_v1"
+        const val MIN_PASSWORD_LENGTH = 12
         const val SALT_BYTES = 16
-        const val ITERATIONS = 310_000
-        const val KEY_BITS = 256
+        const val PBKDF2_ITERATIONS = 210_000
+        const val HASH_BITS = 256
     }
 }

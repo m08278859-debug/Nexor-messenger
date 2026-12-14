@@ -1,0 +1,286 @@
+package com.nexor.messenger
+
+import android.content.Context
+import org.json.JSONObject
+import java.util.UUID
+
+/**
+ * WebRTC transport backed by the vodozemac Olm ratchet.
+ * The contact bundle must have been fingerprint-verified before constructing this session.
+ */
+class P2PMessageSession(
+    context: Context,
+    initiator: Boolean,
+    private val localUserId: String,
+    private val remoteUserId: String,
+    private val conversationId: String,
+    private val localSigningIdentity: MessageSigningIdentity,
+    remoteOlmPublicBundleJson: String,
+    private val trustedRemoteSigningPublicKeyJson: String,
+    private val replayGuard: MessageReplayGuard,
+    private val historyStore: EncryptedMessageHistoryStore,
+    private val listener: Listener
+) {
+    interface Listener {
+        fun onConnectionState(state: String)
+        fun onLocalDescription(descriptionJson: String) {}
+        fun onMessageReceived(message: ReceivedMessage)
+        fun onMessageRejected(reason: String)
+        fun onDeliveryConfirmed(messageId: String) {}
+    }
+
+    private val olm = VodozemacCryptoCore(context)
+    private val sessionStore = VodozemacSessionStore(context)
+    private val remoteOlmBundle = JSONObject(remoteOlmPublicBundleJson)
+    private val remoteCurve25519IdentityKey =
+        remoteOlmBundle.getString("curve25519_identity_key")
+    private val restoredHandshake = sessionStore.loadPendingHandshake(conversationId)
+    @Volatile private var olmSessionId: String? =
+        restoredHandshake?.sessionId ?: sessionStore.loadConversationSession(conversationId)
+    @Volatile private var pendingFirstFrame: String? = restoredHandshake?.frame
+    private val transport = WebRtcP2PTransport(
+        context = context,
+        initiator = initiator,
+        listener = object : WebRtcP2PTransport.Listener {
+            override fun onStateChanged(state: String) {
+                listener.onConnectionState(state)
+                if (state == "DATA_CHANNEL_OPEN") {
+                    if (initiator && olmSessionId == null) startOutboundOlmHandshake()
+                    else {
+                        flushPendingFirstFrame()
+                        retryPending()
+                    }
+                }
+            }
+
+            override fun onLocalDescription(descriptionJson: String) =
+                listener.onLocalDescription(descriptionJson)
+
+            override fun onEncryptedPayload(payload: String) {
+                try {
+                    when (val frame = MessageWireFrameCodec.decode(payload)) {
+                        is MessageWireFrame.Olm -> handleOlmMessage(frame.message)
+                        is MessageWireFrame.Receipt -> handleDeliveryReceipt(frame.receipt)
+                        is MessageWireFrame.Message -> throw IllegalArgumentException(
+                            "Legacy HPKE frame rejected: update the contact and establish an Olm session."
+                        )
+                    }
+                } catch (error: Exception) {
+                    listener.onMessageRejected(error.message ?: "OLM_MESSAGE_REJECTED")
+                }
+            }
+        }
+    )
+
+    fun applyRemoteDescription(descriptionJson: String): Boolean =
+        transport.applyRemoteDescription(descriptionJson)
+
+    @Synchronized
+    fun send(plaintext: String): Boolean {
+        require(plaintext.isNotBlank()) { "Message cannot be empty" }
+        val record = LocalMessageRecord(
+            messageId = UUID.randomUUID().toString(),
+            conversationId = conversationId,
+            senderId = localUserId,
+            recipientId = remoteUserId,
+            createdAtEpochMillis = System.currentTimeMillis(),
+            plaintext = plaintext,
+            direction = MessageDirection.OUTGOING,
+            deliveryState = MessageDeliveryState.PENDING
+        )
+        historyStore.save(record)
+        return transmit(record)
+    }
+
+    @Synchronized
+    fun retryPending(): Int {
+        if (olmSessionId == null) return 0
+        var accepted = 0
+        historyStore.pendingOutgoing(conversationId).forEach { record ->
+            if (transmit(record)) accepted++
+        }
+        return accepted
+    }
+
+    @Synchronized
+    private fun startOutboundOlmHandshake() {
+        if (olmSessionId != null || pendingFirstFrame != null) {
+            flushPendingFirstFrame()
+            return
+        }
+        val started = olm.startOutboundSession(
+            remoteOlmBundle,
+            JSONObject()
+                .put("kind", "session_init")
+                .put("senderId", localUserId)
+                .put("recipientId", remoteUserId)
+                .put("conversationId", conversationId)
+                .put("createdAt", System.currentTimeMillis())
+                .toString()
+        )
+        val sessionId = started.getString("session_id")
+        val firstFrame = MessageWireFrameCodec.encodeOlm(started.getJSONObject("first_message"))
+        sessionStore.savePendingHandshake(conversationId, sessionId, firstFrame)
+        olmSessionId = sessionId
+        pendingFirstFrame = firstFrame
+        flushPendingFirstFrame()
+    }
+
+    @Synchronized
+    private fun flushPendingFirstFrame() {
+        val frame = pendingFirstFrame ?: return
+        if (transport.sendText(frame)) {
+            pendingFirstFrame = null
+            sessionStore.clearPendingHandshake(conversationId)
+        }
+    }
+
+    @Synchronized
+    private fun transmit(record: LocalMessageRecord): Boolean {
+        val sessionId = olmSessionId ?: return false
+        val payload = JSONObject()
+            .put("kind", "chat")
+            .put("messageId", record.messageId)
+            .put("senderId", localUserId)
+            .put("recipientId", remoteUserId)
+            .put("conversationId", conversationId)
+            .put("createdAt", record.createdAtEpochMillis)
+            .put("plaintext", record.plaintext)
+            .toString()
+        val encrypted = olm.encryptMessage(sessionId, payload)
+        val accepted = transport.sendText(MessageWireFrameCodec.encodeOlm(encrypted))
+        if (accepted) {
+            historyStore.save(record.copy(deliveryState = MessageDeliveryState.SENT_TO_TRANSPORT))
+        }
+        return accepted
+    }
+
+    @Synchronized
+    private fun handleOlmMessage(message: JSONObject) {
+        val sessionId = olmSessionId
+        val plaintext = if (sessionId == null) {
+            require(message.optInt("message_type", -1) == 0) {
+                "First Olm frame must be a pre-key message."
+            }
+            val accepted = olm.acceptFirstMessage(remoteCurve25519IdentityKey, message)
+            val newSessionId = accepted.getString("session_id")
+            sessionStore.bindConversationSession(conversationId, newSessionId)
+            sessionStore.clearPendingHandshake(conversationId)
+            olmSessionId = newSessionId
+            accepted.getString("plaintext_utf8")
+        } else {
+            require(message.optInt("message_type", -1) == 1) {
+                "Unexpected second Olm pre-key message."
+            }
+            olm.decryptMessage(sessionId, message)
+        }
+        handleOlmPayload(plaintext)
+    }
+
+    @Synchronized
+    private fun handleOlmPayload(encoded: String) {
+        val payload = JSONObject(encoded)
+        when (payload.getString("kind")) {
+            "session_init" -> {
+                require(payload.getString("senderId") == remoteUserId)
+                require(payload.getString("recipientId") == localUserId)
+                require(payload.getString("conversationId") == conversationId)
+                retryPending()
+            }
+            "chat" -> {
+                val messageId = payload.getString("messageId")
+                val senderId = payload.getString("senderId")
+                val recipientId = payload.getString("recipientId")
+                val incomingConversation = payload.getString("conversationId")
+                val createdAt = payload.getLong("createdAt")
+                val body = payload.getString("plaintext")
+                require(senderId == remoteUserId && recipientId == localUserId)
+                require(incomingConversation == conversationId)
+                require(messageId.isNotBlank() && createdAt > 0L && body.isNotBlank())
+                if (replayGuard.contains(conversationId, messageId)) {
+                    sendReceipt(messageId)
+                    return
+                }
+                val received = ReceivedMessage(
+                    messageId = messageId,
+                    senderId = senderId,
+                    recipientId = recipientId,
+                    conversationId = incomingConversation,
+                    createdAtEpochMillis = createdAt,
+                    plaintext = body
+                )
+                historyStore.save(
+                    LocalMessageRecord(
+                        messageId = messageId,
+                        conversationId = conversationId,
+                        senderId = senderId,
+                        recipientId = recipientId,
+                        createdAtEpochMillis = createdAt,
+                        plaintext = body,
+                        direction = MessageDirection.INCOMING,
+                        deliveryState = MessageDeliveryState.RECEIVED
+                    )
+                )
+                replayGuard.remember(conversationId, messageId)
+                sendReceipt(messageId)
+                listener.onMessageReceived(received)
+            }
+            "receipt" -> {
+                val receipt = DeliveryReceipt(
+                    version = payload.getInt("version"),
+                    messageId = payload.getString("messageId"),
+                    conversationId = payload.getString("conversationId"),
+                    senderId = payload.getString("senderId"),
+                    recipientId = payload.getString("recipientId"),
+                    issuedAtEpochMillis = payload.getLong("issuedAtEpochMillis"),
+                    signatureBase64 = payload.getString("signatureBase64")
+                )
+                handleDeliveryReceipt(receipt)
+            }
+            else -> throw IllegalArgumentException("Unknown Olm payload kind")
+        }
+    }
+
+    @Synchronized
+    private fun sendReceipt(messageId: String) {
+        val sessionId = olmSessionId ?: return
+        val receipt = DeliveryReceipt.create(
+            messageId = messageId,
+            conversationId = conversationId,
+            senderId = localUserId,
+            recipientId = remoteUserId,
+            signingIdentity = localSigningIdentity
+        )
+        val payload = JSONObject()
+            .put("kind", "receipt")
+            .put("version", receipt.version)
+            .put("messageId", receipt.messageId)
+            .put("conversationId", receipt.conversationId)
+            .put("senderId", receipt.senderId)
+            .put("recipientId", receipt.recipientId)
+            .put("issuedAtEpochMillis", receipt.issuedAtEpochMillis)
+            .put("signatureBase64", receipt.signatureBase64)
+            .toString()
+        val encrypted = olm.encryptMessage(sessionId, payload)
+        transport.sendText(MessageWireFrameCodec.encodeOlm(encrypted))
+    }
+
+    private fun handleDeliveryReceipt(receipt: DeliveryReceipt) {
+        receipt.verify(
+            trustedSenderSigningPublicKeyJson = trustedRemoteSigningPublicKeyJson,
+            expectedSenderId = remoteUserId,
+            expectedRecipientId = localUserId,
+            expectedConversationId = conversationId
+        )
+        if (historyStore.markDelivered(
+                messageId = receipt.messageId,
+                expectedConversationId = conversationId,
+                expectedSenderId = localUserId,
+                expectedRecipientId = remoteUserId
+            )) {
+            listener.onDeliveryConfirmed(receipt.messageId)
+        }
+    }
+
+    fun close() = transport.close()
+}

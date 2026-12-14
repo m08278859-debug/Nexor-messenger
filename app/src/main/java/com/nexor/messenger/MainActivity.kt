@@ -1,13 +1,41 @@
 package com.nexor.messenger
 
 import android.os.Bundle
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.OpenableColumns
+import java.io.ByteArrayOutputStream
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,19 +43,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.UUID
+import java.security.MessageDigest
+import java.security.SecureRandom
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        createNexorNotificationChannel(applicationContext)
         val store = LocalProfileStore(applicationContext)
         migrateLegacyProfile(store)
         val result = store.read()
         val profile = (result as? ProfileReadResult.Loaded)?.profile
         val unreadable = result is ProfileReadResult.Unreadable
 
+        val incomingInviteId = intent?.data?.takeIf { it.scheme == "nexter" && it.host == "invite" }?.getQueryParameter("from").orEmpty()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = androidx.compose.ui.graphics.Color(0xFF75E0C1),
@@ -38,9 +75,11 @@ class MainActivity : ComponentActivity() {
                     NexorApp(
                         initialProfile = profile,
                         profileUnreadable = unreadable,
+                        initialInviteId = incomingInviteId,
                         onSaveProfile = store::save,
                         onResetProfile = store::clear,
-                        adminStore = AdminCredentialStore(applicationContext)
+                        adminStore = AdminCredentialStore(applicationContext),
+                        trustedContactStore = TrustedContactStore(applicationContext)
                     )
                 }
             }
@@ -67,9 +106,11 @@ class MainActivity : ComponentActivity() {
 private fun NexorApp(
     initialProfile: UserProfile?,
     profileUnreadable: Boolean,
+    initialInviteId: String,
     onSaveProfile: (UserProfile) -> Unit,
     onResetProfile: () -> Unit,
-    adminStore: AdminCredentialStore
+    adminStore: AdminCredentialStore,
+    trustedContactStore: TrustedContactStore
 ) {
     var nickname by remember { mutableStateOf(initialProfile?.nickname.orEmpty()) }
     var userId by remember { mutableStateOf(initialProfile?.userId.orEmpty()) }
@@ -124,7 +165,7 @@ private fun NexorApp(
             )
         }
     } else {
-        HomeScreen(nickname, userId, adminStore) {
+        HomeScreen(nickname, userId, adminStore, trustedContactStore, initialInviteId) {
             onResetProfile()
             nickname = ""
             userId = ""
@@ -134,76 +175,928 @@ private fun NexorApp(
 }
 
 @Composable
-private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCredentialStore, onReset: () -> Unit) {
+private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCredentialStore, trustedContactStore: TrustedContactStore, initialInviteId: String, onReset: () -> Unit) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var contactIdInput by remember { mutableStateOf(initialInviteId) }
+    var contactLookupMessage by remember { mutableStateOf(if (initialInviteId.isNotBlank()) "Приглашение получено от Nexter ID: $initialInviteId" else "") }
+    var avatarUri by remember { mutableStateOf("") }
     var adminDialog by remember { mutableStateOf(false) }
     var adminPassword by remember { mutableStateOf("") }
+    var adminConfirmPassword by remember { mutableStateOf("") }
+    var adminConfigured by remember { mutableStateOf(adminStore.isConfigured()) }
     var adminError by remember { mutableStateOf("") }
     var adminUnlocked by remember { mutableStateOf(false) }
     var safetyDraft by remember { mutableStateOf("") }
     var safetyReport by remember { mutableStateOf<List<String>?>(null) }
     var transparencyExpanded by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text("NEXOR", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                Text("Привет, $nickname", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+    var licensesExpanded by remember { mutableStateOf(false) }
+    var vodozemacRuntimeStatus by remember { mutableStateOf("Нативный модуль ещё не проверен на устройстве.") }
+    var contactBundleDraft by remember { mutableStateOf("") }
+    var contactFingerprintInput by remember { mutableStateOf("") }
+    var contactCandidate by remember { mutableStateOf<ContactIdentityBundle?>(null) }
+    var contactTrustMessage by remember { mutableStateOf("") }
+    var pendingKeyChange by remember { mutableStateOf<ContactIdentityBundle?>(null) }
+    var trustedContacts by remember { mutableStateOf<List<ContactIdentityBundle>>(emptyList()) }
+    var localIdentityBundleJson by remember { mutableStateOf("") }
+    var localIdentityStatus by remember { mutableStateOf("") }
+    var directoryStatus by remember { mutableStateOf("") }
+    var localPeerDescription by remember { mutableStateOf("") }
+    var remotePeerDescription by remember { mutableStateOf("") }
+    var initiator by remember { mutableStateOf(true) }
+    var p2pStatus by remember { mutableStateOf("Не подключено") }
+    var p2pError by remember { mutableStateOf("") }
+    var p2pCreating by remember { mutableStateOf(false) }
+    var chatDraft by remember { mutableStateOf("") }
+    var sendWarningText by remember { mutableStateOf<String?>(null) }
+    var sendWarningReasons by remember { mutableStateOf<List<String>>(emptyList()) }
+    var chatLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var activeConversationId by remember { mutableStateOf("") }
+    var p2pSession by remember { mutableStateOf<P2PMessageSession?>(null) }
+    var dhtSignalChannel by remember { mutableStateOf<DhtSignalingChannel?>(null) }
+    var dhtSignalApplied by remember { mutableStateOf(false) }
+    var notificationStatus by remember { mutableStateOf("") }
+    var attachmentToSave by remember { mutableStateOf<ChatAttachment?>(null) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val appContext = LocalContext.current.applicationContext
+    val dhtDiscovery = remember(appContext) { DhtPeerDiscovery(appContext) }
+    var dhtStatus by remember { mutableStateOf("Запуск DHT-узла…") }
+    var dhtSearchStatus by remember { mutableStateOf("") }
+    var dhtSearchResults by remember { mutableStateOf<List<DhtPeerDiscovery.PeerResult>>(emptyList()) }
+    LaunchedEffect(userId) {
+        dhtStatus = "Подключаюсь к распределённой сети…"
+        try {
+            val peerId = withContext(Dispatchers.IO) {
+                dhtDiscovery.startAndAnnounce(userId)
             }
-            Text("0.2.0", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), fontSize = 12.sp)
+            dhtStatus = "DHT активен. Устройство опубликовано. Peer ID: " + peerId.take(18) + "…"
+        } catch (error: Exception) {
+            dhtStatus = "DHT пока недоступен: " + (error.message ?: "ошибка запуска")
+        }
+    }
+    DisposableEffect(dhtDiscovery) {
+        onDispose {
+            Thread({ dhtDiscovery.close() }, "Nexor-DHT-stop").start()
+        }
+    }
+
+    LaunchedEffect(p2pSession, dhtSignalChannel) {
+        val session = p2pSession ?: return@LaunchedEffect
+        val channel = dhtSignalChannel ?: return@LaunchedEffect
+        dhtSignalApplied = false
+        while (true) {
+            if (!dhtSignalApplied) {
+                try {
+                    val remoteDescription = withContext(Dispatchers.IO) {
+                        channel.pollRemoteDescription()
+                    }
+                    if (remoteDescription != null && session.applyRemoteDescription(remoteDescription)) {
+                        remotePeerDescription = remoteDescription
+                        dhtSignalApplied = true
+                        p2pStatus = "SDP получен и проверен через DHT. Устанавливаю прямое P2P-соединение…"
+                    }
+                } catch (error: Exception) {
+                    p2pError = "DHT-сигналинг: " + (error.message ?: "временная ошибка")
+                }
+            }
+            delay(3_000)
+        }
+    }
+
+    val avatarPrefs = remember(appContext) { appContext.getSharedPreferences("nexter_profile_ui", Context.MODE_PRIVATE) }
+    val profilePrefs = remember(appContext) { appContext.getSharedPreferences("nexter_profile_details", Context.MODE_PRIVATE) }
+    var profileDescription by remember { mutableStateOf(profilePrefs.getString("description", "").orEmpty()) }
+    if (avatarUri.isEmpty()) avatarUri = avatarPrefs.getString("avatar_uri", "").orEmpty()
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { appContext.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            avatarUri = uri.toString()
+            avatarPrefs.edit().putString("avatar_uri", avatarUri).apply()
+        }
+    }
+    val coroutineScope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        trustedContacts = withContext(Dispatchers.IO) { trustedContactStore.listAll() }
+    }
+    LaunchedEffect(initialInviteId) {
+        if (initialInviteId.isNotBlank()) {
+            selectedTab = 1
+            contactIdInput = initialInviteId.filter { it.isLetterOrDigit() }.take(32)
+            contactLookupMessage = "Приглашение получено. Каталог отключён: попроси отправителя передать публичный JSON-набор ключей, вставь его ниже и сверь SHA-256 отпечаток."
+        }
+    }
+        fun sendTextNow(text: String) {
+        val session = p2pSession ?: return
+        chatDraft = ""
+        coroutineScope.launch {
+            try {
+                withContext(Dispatchers.IO) { session.send(text) }
+                val records = withContext(Dispatchers.IO) {
+                    EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId)
+                }
+                chatLines = formatChatHistory(records)
+            } catch (error: Exception) {
+                p2pError = error.message ?: "Не удалось сохранить сообщение."
+            }
+        }
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationStatus = if (granted) "Уведомления разрешены." else "Разрешение на уведомления не выдано."
+    }
+    val attachmentPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                try {
+                    val session = p2pSession ?: error("Сначала подключись к контакту.")
+                    val name = withContext(Dispatchers.IO) {
+                        appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { cursor ->
+                                if (cursor.moveToFirst()) cursor.getString(0) else null
+                            } ?: uri.lastPathSegment ?: "attachment.bin"
+                    }
+                    val mime = appContext.contentResolver.getType(uri) ?: "application/octet-stream"
+                    val bytes = withContext(Dispatchers.IO) {
+                        val input = appContext.contentResolver.openInputStream(uri)
+                            ?: error("Не удалось открыть выбранный файл.")
+                        input.use { stream ->
+                            val output = ByteArrayOutputStream()
+                            val buffer = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val count = stream.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                require(total <= ChatAttachmentCodec.MAX_ATTACHMENT_BYTES) {
+                                    "Файл больше 96 КБ. Пока доступны небольшие вложения."
+                                }
+                                output.write(buffer, 0, count)
+                            }
+                            output.toByteArray()
+                        }
+                    }
+                    val payload = ChatAttachmentCodec.encode(name, mime, bytes)
+                    withContext(Dispatchers.IO) { session.send(payload) }
+                    val records = withContext(Dispatchers.IO) {
+                        EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId)
+                    }
+                    chatLines = formatChatHistory(records)
+                } catch (error: Exception) {
+                    p2pError = error.message ?: "Не удалось отправить вложение."
+                }
+            }
+        }
+    }
+    val attachmentSaveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val attachment = attachmentToSave
+        attachmentToSave = null
+        if (uri != null && attachment != null) {
+            coroutineScope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        appContext.contentResolver.openOutputStream(uri, "wt")?.use { it.write(attachment.bytes) }
+                            ?: error("Не удалось сохранить файл.")
+                    }
+                } catch (error: Exception) {
+                    p2pError = error.message ?: "Не удалось сохранить вложение."
+                }
+            }
+        }
+    }
+    if (sendWarningText != null) {
+        AlertDialog(
+            onDismissRequest = { sendWarningText = null; sendWarningReasons = emptyList() },
+            title = { Text("Проверь сообщение перед отправкой") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    sendWarningReasons.forEach { Text("• $it", color = MaterialTheme.colorScheme.error) }
+                    Text("Проверка выполняется только на устройстве и может ошибаться. Она не является антивирусом и не гарантирует безопасность.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val text = sendWarningText
+                    sendWarningText = null
+                    sendWarningReasons = emptyList()
+                    if (!text.isNullOrBlank()) sendTextNow(text)
+                }) { Text("Всё равно отправить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { sendWarningText = null; sendWarningReasons = emptyList() }) { Text("Отмена") }
+            }
+        )
+    }
+    Scaffold(
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                NavigationBarItem(selected = selectedTab == 0, onClick = { selectedTab = 0 }, icon = { Text("💬") }, label = { Text("Чаты") })
+                NavigationBarItem(selected = selectedTab == 1, onClick = { selectedTab = 1 }, icon = { Text("👥") }, label = { Text("Контакты") })
+                NavigationBarItem(selected = selectedTab == 2, onClick = { selectedTab = 2 }, icon = { Text("👤") }, label = { Text("Профиль") })
+            }
+        }
+    ) { innerPadding ->
+    Column(Modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp)) {
+        if (selectedTab == 2) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val avatarBitmap = remember(avatarUri) {
+                    runCatching { if (avatarUri.isBlank()) null else appContext.contentResolver.openInputStream(Uri.parse(avatarUri))?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
+                }
+                Box(Modifier.size(54.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer).clickable { avatarPicker.launch(arrayOf("image/*")) }, contentAlignment = Alignment.Center) {
+                    if (avatarBitmap != null) Image(bitmap = avatarBitmap, contentDescription = "Аватар профиля", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    else Image(painter = painterResource(id = R.drawable.ic_nexter_logo), contentDescription = "Аватар Nexter", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                }
+                Column {
+                    Text(nickname, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text("Nexter ID: $userId", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Нажми на фото, чтобы изменить", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
+            }
+            Text("0.4.0", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), fontSize = 12.sp)
         }
         Spacer(Modifier.height(12.dp))
-        Button(onClick = { adminDialog = true; adminPassword = ""; adminError = "" }, modifier = Modifier.fillMaxWidth()) { Text("Панель администратора") }
+        }
+        if (selectedTab == 2) {
+        Button(onClick = { adminDialog = true; adminPassword = ""; adminConfirmPassword = ""; adminError = "" }, modifier = Modifier.fillMaxWidth()) { Text("Панель администратора") }
         if (adminDialog) {
             AlertDialog(
-                onDismissRequest = { adminDialog = false; adminPassword = "" },
-                title = { Text(if (adminUnlocked) "Панель администратора" else if (adminStore.isConfigured()) "Вход администратора" else "Создание пароля владельца") },
+                onDismissRequest = {
+                    adminDialog = false
+                    adminPassword = ""
+                    adminConfirmPassword = ""
+                    if (adminUnlocked) adminStore.clearSession()
+                },
+                title = { Text(if (adminUnlocked) "Панель администратора" else if (adminConfigured) "Вход владельца" else "Создание пароля владельца") },
                 text = {
                     Column {
-                        Text(if (adminUnlocked) "Локальная демонстрационная панель. Управление пользователями появится после создания серверной системы аккаунтов и ролей." else if (adminStore.isConfigured()) "Введите пароль владельца." else "Задайте пароль длиной не менее 12 символов. Он останется на этом устройстве; не отправляйте его в чат и не сохраняйте в GitHub.")
+                        Text(
+                            if (adminUnlocked) "Локальная блокировка снята. Пароль хранится только на этом устройстве; сетевой сервер авторизации не используется. Эта панель не получает доступ к личным перепискам и не расшифровывает сообщения."
+                            else if (adminConfigured) "Введите локальный пароль владельца. Проверка выполняется на этом устройстве без Railway и внешнего сервера."
+                            else "Задай пароль владельца длиной не менее 12 символов и подтверди его. Проверка будет выполняться локально на этом устройстве."
+                        )
                         if (!adminUnlocked) {
                             Spacer(Modifier.height(10.dp))
-                            OutlinedTextField(value = adminPassword, onValueChange = { adminPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Пароль администратора") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                            OutlinedTextField(value = adminPassword, onValueChange = { adminPassword = it.take(256) }, modifier = Modifier.fillMaxWidth(), label = { Text("Пароль владельца") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                            if (!adminConfigured) {
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(value = adminConfirmPassword, onValueChange = { adminConfirmPassword = it.take(256) }, modifier = Modifier.fillMaxWidth(), label = { Text("Повтори пароль") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                            }
                         }
                         if (adminError.isNotBlank()) Text(adminError, color = MaterialTheme.colorScheme.error)
                     }
                 },
                 confirmButton = {
-                    if (adminUnlocked) TextButton(onClick = { adminUnlocked = false; adminDialog = false }) { Text("Закрыть") }
+                    if (adminUnlocked) TextButton(onClick = { adminStore.clearSession(); adminUnlocked = false; adminDialog = false }) { Text("Закрыть") }
                     else TextButton(onClick = {
-                        try {
-                            if (adminStore.isConfigured()) {
-                                if (adminStore.verify(adminPassword.toCharArray())) { adminUnlocked = true; adminError = "" } else adminError = "Неверный пароль."
-                            } else { adminStore.setPassword(adminPassword.toCharArray()); adminUnlocked = true; adminError = "" }
-                            adminPassword = ""
-                        } catch (_: Exception) { adminError = "Не удалось сохранить пароль. Минимум 12 символов." }
-                    }, enabled = adminPassword.length >= if (adminStore.isConfigured()) 1 else 12) { Text(if (adminStore.isConfigured()) "Войти" else "Сохранить пароль") }
+                        val candidate = adminPassword.toCharArray()
+                        val confirmation = adminConfirmPassword.toCharArray()
+                        adminPassword = ""
+                        adminConfirmPassword = ""
+                        adminError = if (adminConfigured) "Проверяю пароль…" else "Сохраняю пароль локально…"
+                        coroutineScope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    if (adminConfigured) adminStore.login(candidate)
+                                    else adminStore.setup(candidate, confirmation)
+                                }
+                                adminConfigured = true
+                                adminUnlocked = true
+                                adminError = ""
+                            } catch (error: Exception) {
+                                adminError = error.message ?: "Не удалось проверить пароль."
+                            } finally {
+                                candidate.fill('\u0000')
+                                confirmation.fill('\u0000')
+                            }
+                        }
+                    }, enabled = adminPassword.length >= 12 && (adminConfigured || adminConfirmPassword == adminPassword)) {
+                        Text(if (adminConfigured) "Войти" else "Создать пароль")
+                    }
                 },
-                dismissButton = { if (!adminUnlocked) TextButton(onClick = { adminDialog = false; adminPassword = "" }) { Text("Отмена") } }
+                dismissButton = { if (!adminUnlocked) TextButton(onClick = { adminDialog = false; adminPassword = ""; adminConfirmPassword = "" }) { Text("Отмена") } }
             )
         }
         Spacer(Modifier.height(20.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
-                Text("Твой Nexor ID", fontWeight = FontWeight.SemiBold)
+                Text("Твой Nexter ID", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Text(userId, color = MaterialTheme.colorScheme.primary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
-                Text("Это локальный идентификатор профиля. Он ещё не зарегистрирован на сервере.")
+                Text("Это твой идентификатор для поиска и добавления контактов.")
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("Описание профиля", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = profileDescription,
+                    onValueChange = {
+                        profileDescription = it.take(160)
+                        profilePrefs.edit().putString("description", profileDescription).apply()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Расскажи немного о себе") },
+                    placeholder = { Text("Например: привет! Я в Nexter.") },
+                    minLines = 2,
+                    maxLines = 4
+                )
+                Text("До 160 символов. Описание хранится на этом устройстве.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Как пользоваться Nexter", fontWeight = FontWeight.SemiBold)
+                Text("1. Открой «Контакты» и введи Nexter ID собеседника.")
+                Text("2. Найди профиль и сверь полный отпечаток ключа с человеком по другому каналу.")
+                Text("3. Сохрани проверенный контакт — он появится в списке чатов.")
+                Text("4. Открой «Чаты», чтобы перейти к переписке.")
             }
         }
         Spacer(Modifier.height(16.dp))
-        Text("Сообщения", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("Мой ключевой набор", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("Создай публичный набор устройства. Он включает ключи профиля и предварительный ключ Olm; приватные ключи не экспортируются. После проверки отпечатка переписка использует Olm ratchet поверх P2P-соединения.")
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        coroutineScope.launch {
+                            localIdentityStatus = "Создаю или загружаю ключи…"
+                            try {
+                                val bundle = withContext(Dispatchers.IO) {
+                                    val encryption = MessageCryptoIdentityStore(appContext).loadOrCreate()
+                                    val signing = MessageSigningIdentityStore(appContext).loadOrCreate()
+                                    val olmPublicBundle = VodozemacCryptoCore(appContext).localPublicBundle()
+                                    ContactIdentityBundle(
+                                        nexorId = userId,
+                                        encryptionPublicKeyJson = encryption.exportPublicKey(),
+                                        signingPublicKeyJson = signing.exportPublicKey(),
+                                        olmPublicBundleJson = olmPublicBundle.toString()
+                                    )
+                                }
+                                localIdentityBundleJson = bundle.encode()
+                                localIdentityStatus = "Публичный набор готов. Передавай его собеседнику, а отпечаток сверяйте отдельно."
+                            } catch (error: Exception) {
+                                localIdentityStatus = error.message ?: "Не удалось создать ключи на этом устройстве."
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Создать мой публичный набор") }
+                Text("Центральный каталог профилей отключён. Контакты добавляются напрямую по публичному набору ключей.", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                if (localIdentityStatus.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(localIdentityStatus, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                }
+                if (localIdentityBundleJson.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    val localBundle = runCatching { ContactIdentityBundle.decode(localIdentityBundleJson) }.getOrNull()
+                    if (localBundle != null) {
+                        Text("Мой отпечаток: ${localBundle.fingerprint()}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    }
+                    SelectionContainer {
+                        Text(localIdentityBundleJson, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
+                    }
+                    Text("Нажми и удерживай текст, чтобы скопировать публичный набор.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
+            }
+        }
+        }
+        if (selectedTab == 1) {
+        Spacer(Modifier.height(16.dp))
+        Text("Контакты", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Добавить контакт", fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(value = contactIdInput, onValueChange = { contactIdInput = it.filter { ch -> ch.isLetterOrDigit() }.take(32) }, modifier = Modifier.fillMaxWidth(), label = { Text("Nexter ID (для сверки)") }, singleLine = true)
+                Text("Сеть: $dhtStatus", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
+                Button(
+                    onClick = {
+                        val targetId = contactIdInput.trim()
+                        if (targetId.length !in 6..32) {
+                            dhtSearchStatus = "Введи корректный Nexter ID получателя."
+                        } else if (targetId.equals(userId, ignoreCase = true)) {
+                            dhtSearchStatus = "Нельзя создать приглашение самому себе."
+                        } else {
+                            val inviteLink = "nexter://invite?from=$userId&to=$targetId"
+                            val inviteText = buildString {
+                                append("Приглашение в Nexor Messenger\n")
+                                append("Для Nexter ID: $targetId\n")
+                                append("Отправитель: $userId\n")
+                                append("Открой ссылку на устройстве с Nexor Messenger: $inviteLink\n\n")
+                                append("Публичный набор ключей отправителя:\n")
+                                append(localIdentityBundleJson)
+                                append("\nСверь SHA-256 отпечаток с отправителем через доверенный канал.")
+                            }
+                            dhtSearchStatus = "Приглашение подготовлено для Nexter ID: $targetId"
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, inviteText)
+                            }
+                            appContext.startActivity(Intent.createChooser(shareIntent, "Отправить приглашение в Nexor"))
+                        }
+                    },
+                    enabled = contactIdInput.length in 6..32,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Создать приглашение") }
+                if (dhtSearchStatus.isNotBlank()) Text(dhtSearchStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                if (contactLookupMessage.isNotBlank()) Text(contactLookupMessage, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                OutlinedButton(onClick = {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "Мой Nexter ID: " + userId + "\nПубличный набор ключей:\n" + localIdentityBundleJson + "\nСверь SHA-256 отпечаток через другой доверенный канал.")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    appContext.startActivity(Intent.createChooser(shareIntent, "Передать публичные ключи").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }, modifier = Modifier.fillMaxWidth()) { Text("Передать мой публичный набор") }
+                Text("Чтобы подтвердить личность собеседника, вставь его JSON-набор и сверь отпечаток. DHT находит сетевые узлы по Nexter ID и используется для зашифрованного обмена WebRTC-сигналами; найденный узел сам по себе не считается подтверждением личности.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         Spacer(Modifier.height(8.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
-                Text("Пока здесь тихо", fontWeight = FontWeight.SemiBold)
+                Text("Проверенные контакты", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
-                Text("Отправка сообщений появится после подключения сервера и полноценного сквозного шифрования.")
+                if (trustedContacts.isEmpty()) {
+                    Text("Пока нет сохранённых контактов. Добавь публичный набор ниже и сверь отпечаток через другой канал.")
+                } else {
+                    trustedContacts.forEach { contact ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(contact.nexorId, fontWeight = FontWeight.Medium)
+                                Text(contact.fingerprint().take(16) + "…", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                            }
+                            TextButton(onClick = {
+                                contactCandidate = contact
+                                contactBundleDraft = contact.encode()
+                                contactFingerprintInput = ""
+                                contactTrustMessage = "Выбран сохранённый контакт. Его ключ уже хранится как проверенный на этом устройстве."
+                            }) { Text("Выбрать") }
+                        }
+                    }
+                }
             }
         }
+        Spacer(Modifier.height(16.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("Проверка ключа контакта", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("Вставь набор публичных ключей контакта. Сверь полный отпечаток с человеком через другой доверенный канал. Сам по себе QR или текстовый набор ещё не доказывает личность.")
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = contactBundleDraft,
+                    onValueChange = { contactBundleDraft = it.take(32_768); contactCandidate = null; contactTrustMessage = "" },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Набор контакта (JSON)") },
+                    minLines = 3
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        try {
+                            contactCandidate = ContactIdentityBundle.decode(contactBundleDraft.trim())
+                            contactFingerprintInput = ""
+                            contactTrustMessage = "Набор прочитан. Теперь сравни отпечаток ниже с контактом."
+                        } catch (error: Exception) {
+                            contactCandidate = null
+                            contactTrustMessage = "Не удалось прочитать набор: ${error.message ?: "неверный формат"}"
+                        }
+                    },
+                    enabled = contactBundleDraft.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Проверить набор") }
+                contactCandidate?.let { candidate ->
+                    Spacer(Modifier.height(10.dp))
+                    Text("Nexor ID: ${candidate.nexorId}", fontWeight = FontWeight.SemiBold)
+                    Text("Отпечаток SHA-256:", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                    Text(candidate.fingerprint(), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = contactFingerprintInput,
+                        onValueChange = { contactFingerprintInput = it.take(100) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Введи сверенный отпечаток") },
+                        minLines = 2
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            try {
+                                val existing = trustedContactStore.find(candidate.nexorId)
+                                when (ContactTrustPolicy.evaluate(existing, candidate)) {
+                                    ContactTrustStatus.KEY_CHANGED -> {
+                                        if (ContactTrustPolicy.matchesDisplayedFingerprint(candidate, contactFingerprintInput)) {
+                                            pendingKeyChange = candidate
+                                        } else {
+                                            contactTrustMessage = "Отпечаток не совпадает. Ключ не сохранён."
+                                        }
+                                    }
+                                    else -> {
+                                        trustedContactStore.saveAfterFingerprintConfirmation(candidate, contactFingerprintInput)
+                                        trustedContacts = (trustedContacts.filterNot { it.nexorId == candidate.nexorId } + candidate).sortedBy { it.nexorId }
+                                        contactTrustMessage = "Контакт сохранён как проверенный на этом устройстве."
+                                    }
+                                }
+                            } catch (error: Exception) {
+                                contactTrustMessage = error.message ?: "Не удалось сохранить контакт."
+                            }
+                        },
+                        enabled = contactFingerprintInput.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Сохранить после сверки") }
+                }
+                if (contactTrustMessage.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(contactTrustMessage, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                }
+            }
+        }
+        if (pendingKeyChange != null) {
+            AlertDialog(
+                onDismissRequest = { pendingKeyChange = null },
+                title = { Text("Ключ контакта изменился") },
+                text = { Text("Отпечаток нового ключа совпал с введённым. Замена старого доверенного ключа может означать переустановку устройства или подмену. Продолжай только если отдельно подтвердил новый отпечаток с этим человеком.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val candidate = pendingKeyChange
+                        if (candidate != null) {
+                            try {
+                                trustedContactStore.saveAfterFingerprintConfirmation(
+                                    candidate, contactFingerprintInput, explicitlyConfirmedKeyChange = true
+                                )
+                                trustedContacts = (trustedContacts.filterNot { it.nexorId == candidate.nexorId } + candidate).sortedBy { it.nexorId }
+                                contactTrustMessage = "Новый ключ сохранён после явного подтверждения."
+                            } catch (error: Exception) {
+                                contactTrustMessage = error.message ?: "Не удалось обновить ключ."
+                            }
+                        }
+                        pendingKeyChange = null
+                    }) { Text("Подтверждаю замену") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingKeyChange = null }) { Text("Отмена") }
+                }
+            )
+        }
+        }
+        if (selectedTab == 0 && trustedContacts.isEmpty()) {
+            Text("Чаты", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+        if (selectedTab == 0 && trustedContacts.isNotEmpty()) {
+        Spacer(Modifier.height(16.dp))
+        Text("Все чаты", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(12.dp)) {
+                trustedContacts.forEach { contact ->
+                    val conversationId = stableConversationId(userId, contact.nexorId)
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            activeConversationId = conversationId
+                            coroutineScope.launch {
+                                chatLines = withContext(Dispatchers.IO) {
+                                    formatChatHistory(EncryptedMessageHistoryStore(appContext).readConversation(conversationId))
+                                }
+                            }
+                        }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                            Text(contact.nexorId.take(1), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(contact.nexorId, fontWeight = FontWeight.SemiBold)
+                            Text(if (activeConversationId == conversationId) "Выбранный чат" else "Открыть переписку", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
+                        }
+                        Text("›", fontSize = 24.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    if (contact != trustedContacts.last()) Divider()
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("P2P-переписка", fontWeight = FontWeight.SemiBold)
+                if (activeConversationId.isNotBlank()) {
+                    Text("Выбранный чат: " + trustedContacts.firstOrNull { stableConversationId(userId, it.nexorId) == activeConversationId }?.nexorId.orEmpty(), fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Каталог профилей и обязательный сервер сигналинга не используются. Обмен WebRTC offer/answer выполняется через подписанные и зашифрованные IPNS-записи в распределённой DHT-сети. Если DHT недоступна или NAT не позволяет прямое соединение, автоматическое подключение может не сработать.")
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = remotePeerDescription, onValueChange = { remotePeerDescription = it.take(50000) }, modifier = Modifier.fillMaxWidth(), label = { Text("Вставь предложение/ответ собеседника") }, minLines = 3)
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Я создаю соединение", modifier = Modifier.weight(1f))
+                    Switch(checked = initiator, onCheckedChange = { initiator = it })
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Состояние: $p2pStatus", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                if (p2pError.isNotBlank()) Text(p2pError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                Button(
+                    onClick = {
+                        val contact = trustedContacts.firstOrNull {
+                            stableConversationId(userId, it.nexorId) == activeConversationId
+                        }
+                        if (contact == null) {
+                            p2pError = "Сначала выбери и подтверди контакт."
+                        } else {
+                            p2pError = ""
+                            p2pCreating = true
+                            p2pSession?.close()
+                            p2pSession = null
+                            dhtSignalChannel = null
+                            dhtSignalApplied = false
+                            localPeerDescription = ""
+                            remotePeerDescription = ""
+                            p2pStatus = "Подготавливаю защищённую P2P-сессию…"
+                            coroutineScope.launch {
+                                try {
+                                    val session = withContext(Dispatchers.IO) {
+                                        val cryptoIdentity = MessageCryptoIdentityStore(appContext).loadOrCreate()
+                                        val signingIdentity = MessageSigningIdentityStore(appContext).loadOrCreate()
+                                        val signalChannel = DhtSignalingChannel(
+                                            discovery = dhtDiscovery,
+                                            localUserId = userId,
+                                            remoteUserId = contact.nexorId,
+                                            conversationId = activeConversationId,
+                                            localEncryptionIdentity = cryptoIdentity,
+                                            remoteEncryptionPublicKeyJson = contact.encryptionPublicKeyJson,
+                                            localSigningIdentity = signingIdentity,
+                                            trustedRemoteSigningPublicKeyJson = contact.signingPublicKeyJson
+                                        )
+                                        P2PMessageSession(
+                                            context = appContext,
+                                            initiator = initiator,
+                                            localUserId = userId,
+                                            remoteUserId = contact.nexorId,
+                                            conversationId = activeConversationId,
+                                            localSigningIdentity = signingIdentity,
+                                            remoteOlmPublicBundleJson = contact.olmPublicBundleJson
+                                                ?: throw IllegalStateException("У контакта старый набор ключей. Попроси его создать и передать новый набор Olm."),
+                                            trustedRemoteSigningPublicKeyJson = contact.signingPublicKeyJson,
+                                            replayGuard = SharedPreferencesMessageReplayGuard(appContext),
+                                            historyStore = EncryptedMessageHistoryStore(appContext),
+                                            listener = object : P2PMessageSession.Listener {
+                                                override fun onLocalDescription(descriptionJson: String) {
+                                                    mainHandler.post {
+                                                        localPeerDescription = descriptionJson
+                                                        coroutineScope.launch {
+                                                            try {
+                                                                val published = withContext(Dispatchers.IO) {
+                                                                    signalChannel.publishLocalDescription(descriptionJson)
+                                                                }
+                                                                p2pStatus = "SDP опубликован в DHT ($published узлов). Ожидаю собеседника…"
+                                                            } catch (error: Exception) {
+                                                                p2pError = "Не удалось опубликовать DHT-сигнал: " + (error.message ?: "ошибка")
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                override fun onConnectionState(state: String) {
+                                                    mainHandler.post { p2pStatus = state }
+                                                }
+                                                override fun onMessageReceived(message: ReceivedMessage) {
+                                                    mainHandler.post {
+                                                        coroutineScope.launch {
+                                                            chatLines = withContext(Dispatchers.IO) {
+                                                                formatChatHistory(EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId))
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                override fun onMessageRejected(reason: String) {
+                                                    mainHandler.post { p2pError = "Сообщение отклонено: $reason" }
+                                                }
+                                                override fun onDeliveryConfirmed(messageId: String) {
+                                                    mainHandler.post {
+                                                        coroutineScope.launch {
+                                                            chatLines = withContext(Dispatchers.IO) {
+                                                                formatChatHistory(EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId))
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+                                    p2pSession?.close()
+                                    p2pSession = session
+                                    dhtSignalChannel = DhtSignalingChannel(
+                                        discovery = dhtDiscovery,
+                                        localUserId = userId,
+                                        remoteUserId = contact.nexorId,
+                                        conversationId = activeConversationId,
+                                        localEncryptionIdentity = MessageCryptoIdentityStore(appContext).loadOrCreate(),
+                                        remoteEncryptionPublicKeyJson = contact.encryptionPublicKeyJson,
+                                        localSigningIdentity = MessageSigningIdentityStore(appContext).loadOrCreate(),
+                                        trustedRemoteSigningPublicKeyJson = contact.signingPublicKeyJson
+                                    )
+                                    dhtSignalApplied = false
+                                    chatLines = withContext(Dispatchers.IO) {
+                                        formatChatHistory(EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId))
+                                    }
+                                    p2pStatus = "Сессия создана; ожидаю WebRTC-соединение…"
+                                } catch (error: Exception) {
+                                    p2pStatus = "Не подключено"
+                                    p2pError = error.message ?: "Не удалось создать P2P-сессию."
+                                } finally {
+                                    p2pCreating = false
+                                }
+                            }
+                        }
+                    },
+                    enabled = activeConversationId.isNotBlank() && !p2pCreating,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (p2pCreating) "Создаю соединение…" else if (p2pSession == null) "Подключиться к выбранному контакту" else "Переподключить P2P") }
+                if (p2pSession != null) {
+                    if (localPeerDescription.isNotBlank()) {
+                        Text("Твой код подключения (скопируй и отправь собеседнику):", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        SelectionContainer { Text(localPeerDescription, fontSize = 10.sp, color = MaterialTheme.colorScheme.primary) }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val accepted = p2pSession?.applyRemoteDescription(remotePeerDescription.trim()) == true
+                            p2pError = if (accepted) "" else "Не удалось принять описание. Проверь полный JSON от собеседника."
+                        },
+                        enabled = remotePeerDescription.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Принять код вручную (резервный способ)") }
+                    OutlinedButton(
+                        onClick = {
+                            p2pSession?.close()
+                            p2pSession = null
+                            dhtSignalChannel = null
+                            dhtSignalApplied = false
+                            localPeerDescription = ""
+                            remotePeerDescription = ""
+                            p2pStatus = "Отключено"
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Отключиться") }
+                }
+                if (p2pSession != null) {
+                    Spacer(Modifier.height(10.dp))
+                    if (chatLines.isEmpty()) {
+                        Box(
+                            Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "Сообщений пока нет. Напиши первым!",
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                fontSize = 13.sp
+                            )
+                        }
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(min = 80.dp, max = 360.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            chatLines.takeLast(60).forEach { line ->
+                                val outgoing = line.startsWith("Я:")
+                                val statusOnly = line.startsWith("✓ Доставлено:")
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start
+                                ) {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(if (statusOnly) 0.72f else 0.86f),
+                                        shape = RoundedCornerShape(
+                                            topStart = 16.dp,
+                                            topEnd = 16.dp,
+                                            bottomStart = if (outgoing) 16.dp else 4.dp,
+                                            bottomEnd = if (outgoing) 4.dp else 16.dp
+                                        ),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = when {
+                                                statusOnly -> MaterialTheme.colorScheme.surfaceVariant
+                                                outgoing -> MaterialTheme.colorScheme.primaryContainer
+                                                else -> MaterialTheme.colorScheme.surfaceVariant
+                                            }
+                                        )
+                                    ) {
+                                        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                                            val body = chatBody(line)
+                                            val attachment = runCatching { ChatAttachmentCodec.decodeOrNull(body) }.getOrNull()
+                                            Text(
+                                                if (attachment != null) "📎 ${attachment.fileName} · ${attachment.bytes.size} байт" else body,
+                                                fontSize = 14.sp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (attachment != null) {
+                                                TextButton(
+                                                    onClick = {
+                                                        attachmentToSave = attachment
+                                                        attachmentSaveLauncher.launch(attachment.fileName)
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                                                ) { Text("Сохранить файл") }
+                                            }
+                                            if (outgoing && !statusOnly) {
+                                                Text(
+                                                    when {
+                                                        line.contains("доставлено", ignoreCase = true) -> "✓✓ Доставлено"
+                                                        line.contains("ожидает отправки", ignoreCase = true) ||
+                                                            line.contains("сохранено", ignoreCase = true) ||
+                                                            line.contains("ожидает соединения", ignoreCase = true) -> "◷ Ожидает отправки"
+                                                        else -> "✓ Отправлено · ждём подтверждения"
+                                                    },
+                                                    modifier = Modifier.align(Alignment.End).padding(top = 3.dp),
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        TextButton(onClick = { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
+                            Text("Включить уведомления")
+                        }
+                    }
+                    if (notificationStatus.isNotBlank()) {
+                        Text(notificationStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                    }
+                    Text("Вложения до 96 КБ. Уведомления работают, пока P2P-сессия активна; push при закрытом приложении ещё не настроен.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { attachmentPicker.launch(arrayOf("*/*")) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)
+                        ) { Text("＋") }
+                        Spacer(Modifier.width(6.dp))
+                        OutlinedTextField(
+                            value = chatDraft,
+                            onValueChange = { chatDraft = it.take(8_000) },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("Сообщение…") },
+                            maxLines = 4,
+                            shape = RoundedCornerShape(24.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                val text = chatDraft.trim()
+                                if (p2pSession != null && text.isNotEmpty()) {
+                                    val warnings = messageSafetyWarnings(text)
+                                    if (warnings.isNotEmpty()) {
+                                        sendWarningText = text
+                                        sendWarningReasons = warnings
+                                    } else {
+                                        sendTextNow(text)
+                                    }
+                                }
+                            },
+                            enabled = chatDraft.isNotBlank(),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                            shape = RoundedCornerShape(20.dp)
+                        ) { Text("➤") }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val session = p2pSession
+                            if (session != null) coroutineScope.launch {
+                                val count = withContext(Dispatchers.IO) { session.retryPending() }
+                                p2pStatus = "Повторная отправка: принято каналом $count"
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Повторить недоставленные") }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Важно: прямой P2P может раскрыть сетевой адрес собеседнику. Если собеседник офлайн, сообщение останется только на устройстве отправителя до повторной отправки. Не отправляй секреты через тестовую сборку.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Spacer(Modifier.height(14.dp))
+                ChatLocalAssistantPanel(
+                    conversationId = activeConversationId,
+                    appContext = appContext
+                )
+
+            }
+        }
+        }
+        if (selectedTab == 2) {
         Spacer(Modifier.height(16.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
@@ -244,7 +1137,9 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     Text("• Профиль хранится в зашифрованном виде в приватном хранилище приложения; ключ создаёт Android Keystore.")
                     Text("• Пароль панели администратора хранится как солёный PBKDF2-HMAC-SHA256-верификатор, а не как открытый текст.")
                     Text("• Проверка текста и ссылок выполняется локально эвристиками; она может ошибаться и не является антивирусом.")
-                    Text("• Переписки пока нет: сервер доставки, E2EE, проверка ключей собеседника и синхронизация устройств не реализованы.")
+                    Text("• DHT-узел запускается автоматически, использует постоянный ключ устройства, защищённый Android Keystore, и публикует хеш Nexter ID в Kademlia DHT. Для сигналинга используются подписанные IPNS-записи: SDP шифруется публичным ключом проверенного контакта и проверяется его подписью. DHT-провайдеры остаются недоверенными подсказками; публичный каталог и обязательный сервер не используются. Прямое WebRTC-соединение всё ещё зависит от NAT/доступности узлов, а реальная проверка на двух телефонах ещё нужна.")
+                    Text("• Небольшие вложения до 96 КБ проходят через тот же зашифрованный конверт. Большие файлы пока не поддерживаются.")
+                    Text("• Уведомления приходят только при активной P2P-сессии; push при закрытом приложении не настроен. TURN fallback тоже ещё не настроен.")
                     Text("• Локальный пароль администратора не защищает сервер и может быть обойдён при модификации приложения или компрометации устройства.")
                     Text("Не отправляй секретные данные через эту тестовую сборку.")
                 }
@@ -257,9 +1152,58 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 Spacer(Modifier.height(8.dp))
                 StatusLine("Локальный профиль", "Зашифрован")
                 StatusLine("Ключ профиля", "Android Keystore")
-                StatusLine("Доставка сообщений", "Не подключена")
-                StatusLine("Сквозное шифрование", "Не реализовано")
-                StatusLine("Проверка ключей собеседника", "Не реализована")
+                StatusLine("WebRTC P2P-транспорт", "Интегрирован; тест двух устройств нужен")
+                StatusLine("Подтверждения и повторы", "Реализованы; тест двух устройств нужен")
+                StatusLine("Шифрование сообщений", "HPKE-прототип; E2EE не подтверждено")
+                StatusLine("vodozemac Olm / Double Ratchet", "Экспериментальное ядро; не подключено к чатам")
+                StatusLine("Проверка ключа контакта", "Ручная сверка отпечатка")
+                StatusLine("Вложения", "До 96 КБ")
+                StatusLine("Уведомления", "Только при активной сессии")
+                StatusLine("TURN fallback", "Не настроен")
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Сторонние библиотеки и лицензии", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { licensesExpanded = !licensesExpanded }) {
+                        Text(if (licensesExpanded) "Скрыть" else "Подробнее")
+                    }
+                }
+                Text("Nexor Messenger сохраняет собственный бренд и исходный код. Для сторонних компонентов действуют их собственные лицензии.")
+                if (licensesExpanded) {
+                    Divider()
+                    Text("vodozemac 0.12.0", fontWeight = FontWeight.SemiBold)
+                    Text("Назначение: экспериментальное криптографическое ядро Olm / Double Ratchet.")
+                    Text("Авторство: vodozemac contributors / Matrix.org.")
+                    Text("Лицензия: Apache License 2.0.")
+                    Text("Исходный проект: https://github.com/matrix-org/vodozemac")
+                    Text("Текст лицензии включён в пакет проекта: LICENSES/Apache-2.0.txt.")
+                    Text("Статус интеграции: Rust JNI-библиотеки собраны для arm64-v8a и x86_64; Kotlin-фасад и Android Keystore подключены. Активный P2P-чат пока не переведён на vodozemac.")
+                    Button(
+                        onClick = {
+                            vodozemacRuntimeStatus = "Проверяю нативный модуль…"
+                            coroutineScope.launch {
+                                vodozemacRuntimeStatus = try {
+                                    withContext(Dispatchers.IO) {
+                                        val core = VodozemacCryptoCore(appContext)
+                                        val version = core.engineVersion().optString("version", "unknown")
+                                        val account = core.loadOrCreateAccount()
+                                        val publicBundle = account.getJSONObject("public_bundle")
+                                        "Модуль загружен. vodozemac $version; ключи аккаунта созданы и сохранены. Отпечаток локального публичного ключа: " +
+                                            publicBundle.getString("curve25519_identity_key").take(16) + "…"
+                                    }
+                                } catch (error: Exception) {
+                                    "Проверка не пройдена: " + (error.message ?: error.javaClass.simpleName)
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Проверить криптомодуль на устройстве") }
+                    Text(vodozemacRuntimeStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
+                    Text("Остальные зависимости и их лицензии должны быть перечислены здесь перед публикацией релизной сборки.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                }
             }
         }
         Spacer(Modifier.height(24.dp))
@@ -270,8 +1214,91 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             fontSize = 12.sp
         )
+        }
+    }
     }
 }
+
+
+private fun generateRoomToken(): String {
+    val bytes = ByteArray(32)
+    SecureRandom().nextBytes(bytes)
+    return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+}
+
+
+private const val NEXOR_NOTIFICATION_CHANNEL = "nexor_messages"
+
+private fun createNexorNotificationChannel(context: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val channel = NotificationChannel(
+            NEXOR_NOTIFICATION_CHANNEL,
+            "Сообщения Nexor",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply { description = "Уведомления о новых сообщениях Nexor" }
+        context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+}
+
+private fun postIncomingNotification(context: Context, senderId: String) {
+    if (Build.VERSION.SDK_INT >= 33 &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+    val intent = Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+    }
+    val pendingIntent = PendingIntent.getActivity(
+        context, 0, intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    val notification = NotificationCompat.Builder(context, NEXOR_NOTIFICATION_CHANNEL)
+        .setSmallIcon(android.R.drawable.sym_action_chat)
+        .setContentTitle("Nexor")
+        .setContentText("Новое сообщение от $senderId")
+        .setContentIntent(pendingIntent)
+        .setAutoCancel(true)
+        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .build()
+    runCatching { NotificationManagerCompat.from(context).notify(senderId.hashCode(), notification) }
+}
+
+private fun messageSafetyWarnings(text: String): List<String> {
+    val warnings = MessageSafetyChecks.findSensitiveData(text).map { it.explanation }.toMutableList()
+    val urls = Regex("""https?://[^\s<>()]+""", RegexOption.IGNORE_CASE).findAll(text).map { it.value }.toList()
+    urls.forEach { url ->
+        val finding = MessageSafetyChecks.inspectUrl(url)
+        if (finding.shouldWarn) {
+            warnings += "Ссылка требует внимания: " + finding.risks.joinToString { it.name }
+        }
+    }
+    return warnings.distinct()
+}
+
+private fun chatBody(line: String): String {
+    var body = line.substringAfter(": ", line)
+    listOf(" · доставлено", " · ожидает отправки", " · ожидает подтверждения").forEach {
+        body = body.removeSuffix(it)
+    }
+    return body
+}
+
+private fun stableConversationId(firstUserId: String, secondUserId: String): String {
+    val canonical = listOf(firstUserId, secondUserId).sorted().joinToString(":")
+    return MessageDigest.getInstance("SHA-256")
+        .digest(canonical.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+}
+
+private fun formatChatHistory(records: List<LocalMessageRecord>): List<String> =
+    records.map { record ->
+        val prefix = if (record.direction == MessageDirection.OUTGOING) "Я" else record.senderId
+        val suffix = when (record.deliveryState) {
+            MessageDeliveryState.DELIVERED -> " · доставлено"
+            MessageDeliveryState.PENDING -> " · ожидает отправки"
+            MessageDeliveryState.SENT_TO_TRANSPORT -> " · ожидает подтверждения"
+            MessageDeliveryState.RECEIVED -> ""
+        }
+        "$prefix: ${record.plaintext}$suffix"
+    }
 
 @Composable
 private fun StatusLine(label: String, status: String) {
