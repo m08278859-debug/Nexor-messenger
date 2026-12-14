@@ -287,6 +287,7 @@ private fun HomeScreen(
     var fallbackRelayToken by remember { mutableStateOf(savedFallbackRelayConfig?.bearerToken.orEmpty()) }
     var fallbackRelayStatus by remember { mutableStateOf(if (savedFallbackRelayConfig != null) "Настройки сохранены в зашифрованном виде на этом устройстве." else "Резервная доставка не настроена.") }
     var storagePoolStats by remember { mutableStateOf<StorageCoordinatorStats?>(null) }
+    var storagePoolNodes by remember { mutableStateOf<List<StorageCoordinatorNode>>(emptyList()) }
     var storagePoolStatsStatus by remember { mutableStateOf("Статистика ещё не загружена.") }
     val turnConfigStore = remember(appContext) { TurnServerConfigStore(appContext) }
     val savedTurnConfig = remember(appContext) { turnConfigStore.read() }
@@ -352,8 +353,12 @@ private fun HomeScreen(
             try {
                 val config = withContext(Dispatchers.IO) { fallbackRelayConfigStore.read() }
                     ?: throw IllegalStateException("Сначала настрой HTTPS-адрес координатора и токен аккаунта в настройках.")
-                val stats = withContext(Dispatchers.IO) { StorageCoordinatorClient(config).fetchStats() }
-                storagePoolStats = stats
+                val snapshot = withContext(Dispatchers.IO) {
+                    val client = StorageCoordinatorClient(config)
+                    client.fetchStats() to client.fetchNodes()
+                }
+                storagePoolStats = snapshot.first
+                storagePoolNodes = snapshot.second
                 storagePoolStatsStatus = "Данные координатора обновлены."
             } catch (error: Exception) {
                 storagePoolStatsStatus = error.message ?: "Не удалось загрузить статистику."
@@ -751,6 +756,10 @@ private fun HomeScreen(
                                 Text("Занято: ${"%.2f".format(java.util.Locale.US, stats.usedBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ")
                                 Text("Зарезервировано под загрузку: ${"%.2f".format(java.util.Locale.US, stats.reservedBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ")
                             }
+                            storagePoolNodes.forEach { node ->
+                                Text("${node.nodeId} · " + if (node.online) "онлайн" else "офлайн", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text("Роль: ${node.role} · квота: ${"%.2f".format(java.util.Locale.US, node.quotaBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ · занято: ${"%.2f".format(java.util.Locale.US, node.usedBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ", fontSize = 11.sp)
+                            }
                             Text(storagePoolStatsStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                             Text("Модератор может добровольно выделить больше 1 ГиБ. Доступный предел рассчитывается по свободной памяти; Nexor оставляет минимум 1 ГиБ свободным телефону.")
                             OutlinedTextField(
@@ -886,6 +895,10 @@ private fun HomeScreen(
                                 Text("Общая квота: ${"%.2f".format(java.util.Locale.US, stats.totalQuotaBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ")
                                 Text("Используется: ${"%.2f".format(java.util.Locale.US, stats.usedBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ")
                                 Text("Зарезервировано: ${"%.2f".format(java.util.Locale.US, stats.reservedBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ")
+                            }
+                            storagePoolNodes.forEach { node ->
+                                Text("${node.nodeId} · " + if (node.online) "онлайн" else "офлайн", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text("Роль: ${node.role} · квота: ${"%.2f".format(java.util.Locale.US, node.quotaBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ · занято: ${"%.2f".format(java.util.Locale.US, node.usedBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ", fontSize = 11.sp)
                             }
                             Text(storagePoolStatsStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                             Text("Администратор может добровольно выбрать любой объём от 1 ГиБ в пределах свободного места. Приложение оставляет минимум 1 ГиБ свободным телефону.")
