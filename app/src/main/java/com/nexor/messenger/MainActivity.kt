@@ -284,6 +284,7 @@ private fun HomeScreen(
     var mediaRecordingKind by remember { mutableStateOf<String?>(null) }
     var mediaRecordingStatus by remember { mutableStateOf("") }
     var mediaSending by remember { mutableStateOf(false) }
+    var pendingMediaKind by remember { mutableStateOf<String?>(null) }
     var videoCallStatus by remember { mutableStateOf("Видеозвонок не активен.") }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val fileTransferReceiver = remember(appContext) { P2PFileTransferReceiver(File(appContext.filesDir, "received_files")) }
@@ -590,6 +591,42 @@ private fun HomeScreen(
             mediaRecordingFile?.delete()
             mediaRecorder = null
             mediaRecordingFile = null
+        }
+    }
+
+    val mediaCameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val kind = pendingMediaKind
+        if (granted && kind == "video") startMediaRecording("video")
+        else if (!granted) mediaRecordingStatus = "Доступ к камере не предоставлен."
+        pendingMediaKind = null
+    }
+    val mediaMicPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val kind = pendingMediaKind
+        if (granted && kind == "video" &&
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            mediaCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        } else if (granted && kind != null) {
+            startMediaRecording(kind)
+            pendingMediaKind = null
+        } else {
+            mediaRecordingStatus = "Доступ к микрофону не предоставлен."
+            pendingMediaKind = null
+        }
+    }
+    fun requestMediaRecording(kind: String) {
+        pendingMediaKind = kind
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            mediaMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else if (kind == "video" &&
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            mediaCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        } else {
+            startMediaRecording(kind)
+            pendingMediaKind = null
         }
     }
 
@@ -1893,7 +1930,7 @@ private fun HomeScreen(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
-                                if (mediaRecorder == null) startMediaRecording("voice")
+                                if (mediaRecorder == null) requestMediaRecording("voice")
                                 else if (mediaRecordingKind == "voice") stopMediaRecording(true)
                             },
                             enabled = !mediaSending && (mediaRecorder == null || mediaRecordingKind == "voice"),
@@ -1901,7 +1938,7 @@ private fun HomeScreen(
                         ) { Text(if (mediaRecordingKind == "voice") "Отправить голосовое" else "🎙 Голосовое") }
                         OutlinedButton(
                             onClick = {
-                                if (mediaRecorder == null) startMediaRecording("video")
+                                if (mediaRecorder == null) requestMediaRecording("video")
                                 else if (mediaRecordingKind == "video") stopMediaRecording(true)
                             },
                             enabled = !mediaSending && (mediaRecorder == null || mediaRecordingKind == "video"),
