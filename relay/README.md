@@ -45,6 +45,8 @@ Never put B2 credentials or bearer tokens in Android source, Git, screenshots, o
 - `POST /v1/storage/nodes/heartbeat` uses `Authorization: Node <nodeToken>` and `{ "nodeId", "usedBytes", "enabled" }`. The coordinator rejects unknown node tokens and usage above quota.
 - `GET /v1/storage/stats` and `GET /v1/storage/nodes` require a trusted moderator/admin account token. Stats include total, online (90-second heartbeat lease), offline, allocated and used bytes. Node listing omits account IDs and tokens.
 - `DELETE /v1/storage/nodes/{nodeId}` disables a node owned by the authenticated account.
+- `POST /v1/storage/placements` with `{ "requiredBytes" }` transactionally reserves capacity across eligible nodes and returns a split placement plan; it returns HTTP 507 if online capacity is insufficient. Reservations expire after ten minutes unless released with `DELETE /v1/storage/placements/{reservationId}`.
+- Pool statistics include active reserved bytes as well as total, online, offline, quota and stored usage.
 - Registration, heartbeat and statistics are persisted in PostgreSQL. The coordinator APIs are now present, but Android registration/heartbeat polling and authenticated global chunk transfer still need wiring before any device appears as a real pool node.
 
 ## Community storage node placement (planner stage)
