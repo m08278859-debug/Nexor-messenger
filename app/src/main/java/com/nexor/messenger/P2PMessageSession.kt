@@ -3,6 +3,8 @@ package com.nexor.messenger
 import android.content.Context
 import org.json.JSONObject
 import java.util.UUID
+import java.security.MessageDigest
+import android.util.Base64
 
 /**
  * WebRTC transport backed by the vodozemac Olm ratchet.
@@ -19,7 +21,8 @@ class P2PMessageSession(
     private val trustedRemoteSigningPublicKeyJson: String,
     private val replayGuard: MessageReplayGuard,
     private val historyStore: EncryptedMessageHistoryStore,
-    private val listener: Listener
+    private val listener: Listener,
+    private val fallbackRelayClient: FallbackRelayClient? = null
 ) {
     interface Listener {
         fun onConnectionState(state: String)
@@ -148,11 +151,52 @@ class P2PMessageSession(
             .put("plaintext", record.plaintext)
             .toString()
         val encrypted = olm.encryptMessage(sessionId, payload)
-        val accepted = transport.sendText(MessageWireFrameCodec.encodeOlm(encrypted))
+        val encodedFrame = MessageWireFrameCodec.encodeOlm(encrypted)
+        val accepted = transport.sendText(encodedFrame)
         if (accepted) {
             historyStore.save(record.copy(deliveryState = MessageDeliveryState.SENT_TO_TRANSPORT))
+            return true
         }
-        return accepted
+        val queued = try {
+            fallbackRelayClient?.enqueue(record.messageId, remoteUserId, encodedFrame) == true
+        } catch (error: Exception) {
+            listener.onMessageRejected("Резервная доставка пока недоступна: " + (error.message ?: "ошибка сети"))
+            false
+        }
+        return queued
+    }
+
+    /**
+     * Fetches temporary ciphertext while this chat is active. The relay copy is
+     * acknowledged only after Olm decryption, local persistence, and replay-guard
+     * registration have completed successfully.
+     */
+    @Synchronized
+    fun pollFallbackMailbox(): Int {
+        val relay = fallbackRelayClient ?: return 0
+        var processed = 0
+        relay.fetchMailbox().forEach { envelope ->
+            try {
+                val frameBytes = Base64.decode(envelope.ciphertextBase64, Base64.DEFAULT)
+                val digest = MessageDigest.getInstance("SHA-256")
+                    .digest(frameBytes)
+                    .joinToString("") { "%02x".format(it) }
+                require(digest == envelope.sha256) { "Резервное сообщение не прошло проверку целостности." }
+                val encoded = String(frameBytes, Charsets.UTF_8)
+                when (val frame = MessageWireFrameCodec.decode(encoded)) {
+                    is MessageWireFrame.Olm -> handleOlmMessage(frame.message)
+                    else -> throw IllegalArgumentException("В резервной очереди найден неподдерживаемый тип кадра.")
+                }
+                require(replayGuard.contains(conversationId, envelope.id)) {
+                    "Полученное сообщение не совпадает с ID резервной записи."
+                }
+                require(relay.acknowledgePersisted(envelope)) { "Сервер не подтвердил удаление резервной копии." }
+                processed++
+            } catch (error: Exception) {
+                listener.onMessageRejected("Резервная доставка: " + (error.message ?: "ошибка обработки"))
+            }
+        }
+        return processed
     }
 
     @Synchronized
