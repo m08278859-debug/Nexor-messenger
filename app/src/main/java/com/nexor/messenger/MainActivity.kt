@@ -506,9 +506,9 @@ private fun HomeScreen(
         Column(Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
             Text("NEXOR · УЗЕЛ ХРАНЕНИЯ", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(16.dp))
-            Text("Для доступа к мессенджеру требуется выделить минимум 1 ГБ памяти.", fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Text("Пожалуйста, выделите 1 ГБ памяти для улучшения серверов Nexor. Это обязательное условие доступа к чатам.", fontSize = 23.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
-            Text("По умолчанию предлагаем 1,5 ГБ. Это лимит для блоков Nexor в закрытой папке приложения, а не доступ к фотографиям, загрузкам или другим личным файлам. Место не резервируется заранее — оно используется только при записи блоков.")
+            Text("После подтверждения приложение запустит ваш узел хранения. Можно выделить от 1 до 5 ГБ; больший вклад смогут выбрать администраторы и модераторы. Это лимит только для зашифрованных блоков в закрытой папке Nexor: фотографии, загрузки и другие личные файлы не читаются. Место заранее не резервируется.")
             Spacer(Modifier.height(10.dp))
             Text("Важно: текущий узел доступен только в локальной сети. Общая сеть узлов и передача хранилища между пользователями ещё не подключены. Пока эта часть не готова, телефонный узел не делает память доступной всем пользователям Nexor.", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
             Spacer(Modifier.height(16.dp))
@@ -517,7 +517,7 @@ private fun HomeScreen(
                 value = contributionGb,
                 onValueChange = { contributionGb = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(6) },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("Выделить, ГБ (минимум 1)") },
+                label = { Text("Выделить, ГБ (от 1 до 5)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
             )
@@ -525,8 +525,8 @@ private fun HomeScreen(
             Button(
                 onClick = {
                     val amount = contributionGb.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
-                    if (amount == null || amount < 1.0) {
-                        contributionStatus = "Минимальный объём — 1 ГБ."
+                    if (amount == null || amount !in 1.0..5.0) {
+                        contributionStatus = "Можно выделить от 1 до 5 ГБ."
                     } else if (amount > contributionStore.availableGiB()) {
                         contributionStatus = "Недостаточно свободного места. Выбери не меньше 1 ГБ и не больше доступного объёма."
                     } else {
@@ -559,7 +559,7 @@ private fun HomeScreen(
                 },
                 enabled = !nodeRunning,
                 modifier = Modifier.fillMaxWidth()
-            ) { Text(if (contributionEnabled) "Запустить мой узел" else "Выделить память и запустить узел") }
+            ) { Text(if (contributionEnabled) "Запустить мой узел" else "Отдать гигабайт и запустить узел") }
             if (contributionStatus.isNotBlank()) Text(contributionStatus, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
             Spacer(Modifier.height(8.dp))
             Text("Если не хочешь предоставлять память, не запускай узел — доступ к чатам останется закрыт. Ты можешь удалить приложение или профиль, чтобы прекратить участие.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
