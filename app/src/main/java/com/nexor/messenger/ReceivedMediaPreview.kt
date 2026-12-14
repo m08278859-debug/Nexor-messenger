@@ -6,6 +6,9 @@ import android.widget.VideoView
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -103,7 +106,7 @@ fun ReceivedMediaPreview(file: File) {
                         setVideoPath(file.absolutePath)
                     }
                 },
-                modifier = Modifier.fillMaxWidth().height(240.dp)
+                modifier = Modifier.size(220.dp).clip(CircleShape)
             )
         }
     }
