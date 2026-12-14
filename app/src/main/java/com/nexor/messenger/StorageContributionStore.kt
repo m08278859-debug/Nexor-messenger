@@ -4,10 +4,13 @@ import android.content.Context
 import android.os.StatFs
 import java.util.UUID
 
+enum class StorageContributorRole { USER, MODERATOR, ADMIN }
+
 data class StorageContribution(
     val enabled: Boolean,
     val gigabytes: Double,
-    val nodeId: String?
+    val nodeId: String?,
+    val role: StorageContributorRole
 )
 
 /**
@@ -26,12 +29,20 @@ class StorageContributionStore(context: Context) {
         } else {
             prefs.getInt(GIGABYTES_LEGACY, 0).toDouble()
         }
-        // Existing ordinary-user contributions are normalized to the new exact 1 GiB cap.
-        val gigabytes = if (prefs.getBoolean(ENABLED, false) && storedGigabytes > 0.0) 1.0 else storedGigabytes
+        val enabled = prefs.getBoolean(ENABLED, false)
+        val role = runCatching {
+            StorageContributorRole.valueOf(prefs.getString(ROLE, StorageContributorRole.USER.name)!!)
+        }.getOrDefault(StorageContributorRole.USER)
+        // Old contributions without a verified elevated role are normalized to the
+        // ordinary-user ceiling. This migration never silently grants extra quota.
+        val gigabytes = if (enabled && role == StorageContributorRole.USER && storedGigabytes > 0.0) {
+            REQUIRED_GIB
+        } else storedGigabytes
         return StorageContribution(
-            enabled = prefs.getBoolean(ENABLED, false),
+            enabled = enabled,
             gigabytes = gigabytes,
-            nodeId = prefs.getString(NODE_ID, null)
+            nodeId = prefs.getString(NODE_ID, null),
+            role = role
         )
     }
 
@@ -40,18 +51,30 @@ class StorageContributionStore(context: Context) {
         return stats.availableBytes.toDouble() / BYTES_PER_GIB
     }
 
+    /** Leaves at least one GiB free for Android and other apps. */
+    fun maxSafeContributionGiB(): Double = (availableGiB() - RESERVED_FREE_GIB).coerceAtLeast(0.0)
+
     @Synchronized
-    fun enable(gigabytes: Double): StorageContribution {
-        require(gigabytes == REQUIRED_GIB) {
-            "Для обычного пользователя выделяется ровно 1 ГБ."
+    fun enable(
+        gigabytes: Double,
+        role: StorageContributorRole = StorageContributorRole.USER
+    ): StorageContribution {
+        require(gigabytes.isFinite() && gigabytes >= REQUIRED_GIB) {
+            "Минимальный объём узла — 1 ГБ."
         }
-        require(gigabytes <= availableGiB()) {
-            "На устройстве сейчас недостаточно свободного места для такого объёма."
+        if (role == StorageContributorRole.USER) {
+            require(gigabytes == REQUIRED_GIB) {
+                "Обычный пользователь может выделить ровно 1 ГБ."
+            }
+        }
+        require(gigabytes <= maxSafeContributionGiB()) {
+            "Нельзя выделить столько памяти: оставь не менее 1 ГБ свободным для работы телефона."
         }
         val nodeId = prefs.getString(NODE_ID, null) ?: UUID.randomUUID().toString()
         check(prefs.edit()
             .putBoolean(ENABLED, true)
             .putFloat(GIGABYTES_FLOAT, gigabytes.toFloat())
+            .putString(ROLE, role.name)
             .remove(GIGABYTES_LEGACY)
             .putString(NODE_ID, nodeId)
             .commit()) { "Не удалось сохранить настройку пожертвования." }
@@ -60,7 +83,7 @@ class StorageContributionStore(context: Context) {
 
     @Synchronized
     fun disable(): StorageContribution {
-        check(prefs.edit().putBoolean(ENABLED, false).commit()) {
+        check(prefs.edit().putBoolean(ENABLED, false).putString(ROLE, StorageContributorRole.USER.name).commit()) {
             "Не удалось отключить пожертвование."
         }
         return read()
@@ -72,7 +95,9 @@ class StorageContributionStore(context: Context) {
         const val GIGABYTES_FLOAT = "gigabytes_float"
         const val GIGABYTES_LEGACY = "gigabytes"
         const val NODE_ID = "node_id"
+        const val ROLE = "contributor_role"
         const val REQUIRED_GIB = 1.0
+        const val RESERVED_FREE_GIB = 1.0
         const val BYTES_PER_GIB = 1024.0 * 1024.0 * 1024.0
     }
 }
