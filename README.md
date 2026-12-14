@@ -5,7 +5,7 @@ Android-first peer-to-peer messenger prototype. Current Android app version: **0
 ## Implemented in the feature branch
 
 - Native Android app using Kotlin and Jetpack Compose.
-- Local nickname profile and random Nexor ID; no phone number, email, or Google login.
+- Local nickname profile and random Nexor ID; optional international phone number can be skipped. If entered, it is stored only inside the encrypted local profile; phone-number discovery, verification, and calling are not implemented yet. No email or Google login.
 - Local profile, trusted contact records, and message history encrypted at rest with Android Keystore-backed AES-GCM keys.
 - HPKE message encryption using X25519 / HKDF-SHA256 / AES-256-GCM, with a separate ECDSA P-256 sender-signing identity.
 - Signed message envelopes binding sender, recipient, conversation, timestamp, message ID, and ciphertext.
