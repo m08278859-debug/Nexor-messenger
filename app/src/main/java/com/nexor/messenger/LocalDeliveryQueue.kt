@@ -7,9 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 
 /**
  * Durable, device-local outbox for already end-to-end-encrypted message envelopes.
- *
- * The plaintext must NEVER be passed to this class. P2P transport is supplied separately
- * through [PendingDeliveryTransport] by the networking layer.
+ * Plaintext must never be passed here. The P2P layer supplies transport separately.
  */
 data class QueuedEnvelope(
     val messageId: String,
@@ -21,7 +19,7 @@ data class QueuedEnvelope(
 )
 
 interface PendingDeliveryTransport {
-    /** Returns true only after the remote device has authenticated and acknowledged receipt. */
+    /** True only after the recipient device has authenticated and acknowledged receipt. */
     suspend fun deliver(envelope: QueuedEnvelope): Boolean
 }
 
@@ -48,7 +46,7 @@ class LocalDeliveryQueue(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Versioned migrations must be added here; never drop the user's queued messages.
+        // Add explicit migrations here; never drop queued user messages.
     }
 
     @Synchronized
@@ -63,6 +61,7 @@ class LocalDeliveryQueue(context: Context) :
         require(recipientDeviceId.isNotBlank() && recipientDeviceId.length <= 200)
         require(ciphertext.isNotEmpty() && ciphertext.size <= MAX_ENVELOPE_BYTES)
         require(ttlMillis in MIN_TTL_MILLIS..MAX_TTL_MILLIS)
+        require(now <= Long.MAX_VALUE - ttlMillis)
 
         val values = ContentValues().apply {
             put("message_id", messageId)
@@ -102,23 +101,16 @@ class LocalDeliveryQueue(context: Context) :
         return result
     }
 
+    /** Persist the next retry time after a failed or unavailable P2P attempt. */
     @Synchronized
     fun scheduleRetry(messageId: String, nextAttemptAt: Long) {
-        writableDatabase.update(
-            TABLE,
-            ContentValues().apply {
-                put("attempts", "attempts + 1")
-            },
-            "message_id = ? AND state = ?",
-            arrayOf(messageId, STATE_PENDING)
-        )
         writableDatabase.execSQL(
             "UPDATE $TABLE SET attempts = attempts + 1, next_attempt_at = ? WHERE message_id = ? AND state = ?",
             arrayOf(nextAttemptAt, messageId, STATE_PENDING)
         )
     }
 
-    /** Call only after validating the recipient's authenticated delivery receipt. */
+    /** Call only after validating an authenticated receipt from the intended recipient. */
     @Synchronized
     fun markDelivered(messageId: String) {
         writableDatabase.delete(TABLE, "message_id = ? AND state = ?", arrayOf(messageId, STATE_PENDING))
