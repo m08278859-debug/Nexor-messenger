@@ -1472,7 +1472,9 @@ private fun HomeScreen(
                                                     }
                                                 }
                                             },
-                                            fallbackRelayClient = null,
+                                            fallbackRelayClient = fallbackRelayConfigStore.read()?.let {
+                                                FallbackRelayClient(it.baseUrl, it.bearerToken)
+                                            },
                                             turnServerConfig = null,
                                             strictServerless = true
                                         )
