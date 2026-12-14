@@ -26,6 +26,7 @@ class StorageNodeService : Service() {
     private val runtime by lazy { StorageNodeRuntimeStore(applicationContext) }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var coordinatorJob: Job? = null
+    private var taskJob: Job? = null
     private val coordinatorTokenStore by lazy { StorageCoordinatorTokenStore(applicationContext) }
 
     override fun onCreate() {
@@ -84,6 +85,44 @@ class StorageNodeService : Service() {
             }
             val coordinator = StorageCoordinatorClient(config)
             var token: String? = null
+            taskJob?.cancel()
+            taskJob = serviceScope.launch {
+                while (isActive) {
+                    val activeToken = coordinatorTokenStore.read()
+                    if (activeToken != null) {
+                        try {
+                            val task = coordinator.claimTask(contribution.nodeId!!, activeToken)
+                            if (task != null) {
+                                try {
+                                    val resultBytes = when (task.operation) {
+                                        "put" -> {
+                                            val encoded = task.dataBase64 ?: throw IllegalStateException("Нет данных блока.")
+                                            val bytes = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+                                            server.storeChunk(task.chunkId, bytes)
+                                            null
+                                        }
+                                        "get" -> server.readChunk(task.chunkId)
+                                            ?: throw IllegalStateException("Блок отсутствует на этом узле.")
+                                        "delete" -> {
+                                            server.deleteChunk(task.chunkId)
+                                            null
+                                        }
+                                        else -> throw IllegalStateException("Неизвестная операция узла.")
+                                    }
+                                    coordinator.completeTask(contribution.nodeId!!, activeToken, task, true, resultBytes)
+                                } catch (_: Exception) {
+                                    runCatching {
+                                        coordinator.completeTask(contribution.nodeId!!, activeToken, task, false)
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {
+                            // A later poll retries after transient coordinator/network failures.
+                        }
+                    }
+                    delay(5_000)
+                }
+            }
             while (isActive) {
                 try {
                     if (token == null) {
@@ -108,6 +147,7 @@ class StorageNodeService : Service() {
 
     private fun stopNode() {
         coordinatorJob?.cancel()
+        taskJob?.cancel()
         nodeServer?.close()
         nodeServer = null
         runtime.set(false, message = "Узел остановлен. Координатор отметит его офлайн после окончания срока сигнала.")
@@ -119,6 +159,7 @@ class StorageNodeService : Service() {
         nodeServer = null
         if (wasRunning) runtime.set(false, message = "Служба узла остановлена системой.")
         coordinatorJob?.cancel()
+        taskJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }
