@@ -157,6 +157,7 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
         await storage.putEnvelope({ id, ciphertext, expiresAt });
         await pool.query("UPDATE relay_envelopes SET status='ready' WHERE id=$1", [id]);
       } catch (error) {
+        await storage.deleteEnvelope(id).catch(() => {});
         await pool.query("DELETE FROM relay_envelopes WHERE id=$1 AND status='uploading'", [id]).catch(() => {});
         throw error;
       }
@@ -203,6 +204,19 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
     return true;
   }
 
+  const requestWindows = new Map();
+  function withinRateLimit(userId) {
+    const timestamp = now();
+    const window = requestWindows.get(userId);
+    if (!window || timestamp - window.startedAt >= 60_000) {
+      requestWindows.set(userId, { startedAt: timestamp, count: 1 });
+      return true;
+    }
+    if (window.count >= 120) return false;
+    window.count += 1;
+    return true;
+  }
+
   async function cleanupExpired() {
     const expired = await pool.query(
       "SELECT id FROM relay_envelopes WHERE expires_at <= NOW() OR (status='uploading' AND created_at < NOW() - INTERVAL '10 minutes') LIMIT 100"
@@ -222,6 +236,7 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
       }
       const userId = authenticate(request, users);
       if (!userId) return send(response, 401, { error: "Unauthorized" });
+      if (!withinRateLimit(userId)) return send(response, 429, { error: "Rate limit exceeded" });
 
       if (request.method === "POST" && url.pathname === "/v1/envelopes") {
         const result = await enqueue(userId, await readJson(request));
