@@ -243,9 +243,9 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var turnUrl by remember { mutableStateOf(savedTurnConfig?.url.orEmpty()) }
     var turnUsername by remember { mutableStateOf(savedTurnConfig?.username.orEmpty()) }
     var turnCredential by remember { mutableStateOf(savedTurnConfig?.credential.orEmpty()) }
-    var turnStatus by remember { mutableStateOf(if (savedTurnConfig != null) "TURN-настройки сохранены на устройстве." else "TURN не настроен: пока используются STUN и прямой ICE.") }
+    var turnStatus by remember { mutableStateOf(if (savedTurnConfig != null) "TURN-настройки сохранены, но строгий режим их не использует." else "В строгом режиме STUN и TURN не используются.") }
     val dhtDiscovery = remember(appContext) { DhtPeerDiscovery(appContext) }
-    var dhtStatus by remember { mutableStateOf("Запуск DHT-узла…") }
+    var dhtStatus by remember { mutableStateOf("DHT отключена: прямое соединение без серверов.") }
     var dhtSearchStatus by remember { mutableStateOf("") }
     var dhtSearchResults by remember { mutableStateOf<List<DhtPeerDiscovery.PeerResult>>(emptyList()) }
     LaunchedEffect(userId) {
@@ -1159,10 +1159,10 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                 turnConfigStore.clear()
                                 turnUsername = ""
                                 turnCredential = ""
-                                turnStatus = "TURN отключён. Используются только STUN и прямой ICE."
+                                turnStatus = "TURN отключён. В строгом режиме остаётся только прямое соединение."
                             } else {
                                 turnConfigStore.save(TurnServerConfig(turnUrl.trim(), turnUsername.trim(), turnCredential))
-                                turnStatus = "TURN сохранён зашифрованно. Переподключись к контакту для применения."
+                                turnStatus = "TURN сохранён зашифрованно, но строгий режим его не применяет."
                             }
                             p2pSession?.close()
                             p2pSession = null
@@ -1206,7 +1206,7 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                     onClick = {
                         try {
                             fallbackRelayConfigStore.save(FallbackRelayConfig(fallbackRelayBaseUrl.trim(), fallbackRelayToken.trim()))
-                            fallbackRelayStatus = "Настройки сохранены зашифрованно. Переподключись к контакту, чтобы применить их."
+                            fallbackRelayStatus = "Настройки сохранены зашифрованно, но строгий режим резервный сервер не использует."
                             p2pSession?.close()
                             p2pSession = null
                             p2pStatus = "Переподключись для применения настроек резервной доставки."
