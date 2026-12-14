@@ -200,20 +200,6 @@ private fun HomeScreen(
     var contactIdInput by remember { mutableStateOf(initialInviteId) }
     var contactLookupMessage by remember { mutableStateOf(if (initialInviteId.isNotBlank()) "Приглашение получено от Nexter ID: $initialInviteId" else "") }
     var avatarUri by remember { mutableStateOf("") }
-    var adminDialog by remember { mutableStateOf(false) }
-    var adminPassword by remember { mutableStateOf("") }
-    var adminConfirmPassword by remember { mutableStateOf("") }
-    var adminConfigured by remember { mutableStateOf(adminStore.isConfigured()) }
-    var adminError by remember { mutableStateOf("") }
-    var adminUnlocked by remember { mutableStateOf(false) }
-    var moderatorDialog by remember { mutableStateOf(false) }
-    var moderatorSetupDialog by remember { mutableStateOf(false) }
-    var moderatorPasswordChange by remember { mutableStateOf(false) }
-    var moderatorPassword by remember { mutableStateOf("") }
-    var moderatorConfirmPassword by remember { mutableStateOf("") }
-    var moderatorConfigured by remember { mutableStateOf(moderatorStore.isConfigured()) }
-    var moderatorUnlocked by remember { mutableStateOf(false) }
-    var moderatorError by remember { mutableStateOf("") }
     val contributionStore = remember(appContext) { StorageContributionStore(appContext) }
     val savedContribution = remember(appContext) { contributionStore.read() }
     val nodeRuntimeStore = remember(appContext) { StorageNodeRuntimeStore(appContext) }
@@ -792,7 +778,7 @@ private fun HomeScreen(
             Spacer(Modifier.height(10.dp))
             Text(
                 (if (contributionRole == StorageContributorRole.USER) "После подтверждения Nexor выделит под узел ровно 1 ГиБ. Это верхний предел обычного пользователя в этой версии."
-                else "Сохранённая квота вашего узла: $contributionGb ГиБ. Администратор и модератор могут добровольно выбрать больше, в пределах свободной памяти устройства.") +
+                else "Сохранённая квота вашего узла: $contributionGb ГиБ. Для всех пользователей действует лимит 1 ГиБ.") +
                     " По плану, после подключения общей сети, свободное место будет использоваться для зашифрованных копий сообщений офлайн-получателей; после подтверждённого получения копия удаляется. Сейчас автоматическая запись сообщений на телефонные узлы ещё не подключена. Личные фотографии и загрузки не читаются. Nexor оставляет минимум 1 ГиБ свободным для телефона."
             )
             Spacer(Modifier.height(10.dp))
@@ -1869,7 +1855,7 @@ private fun HomeScreen(
             Column(Modifier.padding(18.dp)) {
                 Text("Резервная доставка при сбое P2P", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
-                Text("HTTPS-адрес используется для регистрации телефонного узла в общем пуле Nexor и для статистики в панели администратора/модератора. Резервная очередь сообщений в строгом P2P-режиме пока не включена.")
+                Text("HTTPS-адрес используется для регистрации телефонного узла в общем пуле Nexor и для служебной статистики координатора. Резервная очередь сообщений в строгом P2P-режиме пока не включена.")
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = fallbackRelayBaseUrl,
@@ -1929,12 +1915,12 @@ private fun HomeScreen(
                 }
                 if (transparencyExpanded) {
                     Text("• Профиль хранится в зашифрованном виде в приватном хранилище приложения; ключ создаёт Android Keystore.")
-                    Text("• Пароль панели администратора хранится как солёный PBKDF2-HMAC-SHA256-верификатор, а не как открытый текст.")
+                    Text("• Локальные данные профиля защищаются средствами Android Keystore.")
                     Text("• Проверка текста и ссылок выполняется локально эвристиками; она может ошибаться и не является антивирусом.")
                     Text("• В строгом режиме приложение не запускает DHT и не обращается к серверам сигналинга, STUN, TURN или резервного хранения. Offer/answer передаются вручную между контактами. Сообщения остаются в зашифрованной локальной очереди до прямого соединения; доставка подтверждается только квитанцией получателя.")
                     Text("• Небольшие вложения до 96 КБ проходят через тот же зашифрованный конверт. Большие файлы пока не поддерживаются.")
                     Text("• Уведомления приходят только при активной P2P-сессии; push при закрытом приложении не настроен. В строгом режиме STUN/TURN и резервный сервер намеренно отключены.")
-                    Text("• Локальный пароль администратора не защищает сервер и может быть обойдён при модификации приложения или компрометации устройства.")
+                    Text("• Защита локального приложения не заменяет проверку безопасности сервера и устройства.")
                     Text("Не отправляй секретные данные через эту тестовую сборку.")
                 }
             }
