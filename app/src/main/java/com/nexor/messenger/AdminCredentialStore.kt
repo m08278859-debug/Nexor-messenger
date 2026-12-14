@@ -61,19 +61,47 @@ class AdminCredentialStore(context: Context) {
     @Synchronized
     fun login(password: CharArray): Boolean {
         try {
-            require(isConfigured()) { "Сначала создай пароль владельца." }
-            require(password.size >= MIN_PASSWORD_LENGTH) { "Неверный пароль владельца." }
+            require(isConfigured()) { "Пароль владельца ещё не настроен." }
+            val now = System.currentTimeMillis()
+            val blockedUntil = prefs.getLong(LOCKED_UNTIL_KEY, 0L)
+            if (now < blockedUntil) {
+                val seconds = ((blockedUntil - now + 999L) / 1000L).coerceAtLeast(1L)
+                throw IllegalStateException("Слишком много попыток. Повтори вход через $seconds сек.")
+            }
+            if (password.size < MIN_PASSWORD_LENGTH) {
+                recordFailedAttempt(now)
+                throw IllegalStateException("Неверный пароль владельца.")
+            }
             val salt = Base64.decode(prefs.getString(SALT_KEY, null), Base64.NO_WRAP)
             val expected = Base64.decode(prefs.getString(HASH_KEY, null), Base64.NO_WRAP)
             val actual = derive(password, salt)
             if (!MessageDigest.isEqual(expected, actual)) {
+                recordFailedAttempt(now)
                 throw IllegalStateException("Неверный пароль владельца.")
             }
+            prefs.edit()
+                .remove(FAILED_ATTEMPTS_KEY)
+                .remove(LOCKED_UNTIL_KEY)
+                .commit()
             unlocked = true
             return true
         } finally {
             password.fill('\u0000')
         }
+    }
+
+    private fun recordFailedAttempt(now: Long) {
+        val attempts = (prefs.getInt(FAILED_ATTEMPTS_KEY, 0) + 1).coerceAtMost(MAX_FAILED_ATTEMPTS)
+        val editor = prefs.edit().putInt(FAILED_ATTEMPTS_KEY, attempts)
+        if (attempts >= MAX_FAILED_ATTEMPTS) {
+            val previousLockouts = prefs.getInt(LOCKOUT_COUNT_KEY, 0)
+            val durationSeconds = (BASE_LOCKOUT_SECONDS * (1L shl previousLockouts.coerceIn(0, 4)))
+                .coerceAtMost(MAX_LOCKOUT_SECONDS)
+            editor.putLong(LOCKED_UNTIL_KEY, now + durationSeconds * 1000L)
+                .putInt(LOCKOUT_COUNT_KEY, (previousLockouts + 1).coerceAtMost(5))
+                .putInt(FAILED_ATTEMPTS_KEY, 0)
+        }
+        check(editor.commit()) { "Не удалось сохранить защиту от подбора пароля." }
     }
 
     fun clearSession() {
@@ -94,6 +122,12 @@ class AdminCredentialStore(context: Context) {
         const val PREFS = "nexor_local_owner_gate"
         const val SALT_KEY = "owner_password_salt_v1"
         const val HASH_KEY = "owner_password_hash_v1"
+        const val FAILED_ATTEMPTS_KEY = "owner_failed_attempts_v1"
+        const val LOCKED_UNTIL_KEY = "owner_locked_until_v1"
+        const val LOCKOUT_COUNT_KEY = "owner_lockout_count_v1"
+        const val MAX_FAILED_ATTEMPTS = 5
+        const val BASE_LOCKOUT_SECONDS = 30L
+        const val MAX_LOCKOUT_SECONDS = 15 * 60L
         const val MIN_PASSWORD_LENGTH = 12
         const val SALT_BYTES = 16
         const val PBKDF2_ITERATIONS = 210_000
