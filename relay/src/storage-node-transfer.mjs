@@ -84,7 +84,7 @@ export function createStorageNodeTransfer({ pool, registry, users, authenticate,
            FROM storage_node_tasks
            WHERE node_id=$1 AND attempts < 20 AND
              (status='queued' OR (status='leased' AND lease_until < NOW()))
-           ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`,
+           ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED`,
           [auth.nodeId]
         );
         if (!selected.rowCount) {
