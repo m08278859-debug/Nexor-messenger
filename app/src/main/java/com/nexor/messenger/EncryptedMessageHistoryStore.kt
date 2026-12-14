@@ -14,21 +14,10 @@ import javax.crypto.spec.GCMParameterSpec
 enum class MessageDirection { OUTGOING, INCOMING }
 enum class MessageDeliveryState { PENDING, SENT_TO_TRANSPORT, DELIVERED, RECEIVED }
 
-data class LocalMessageRecord(
-    val messageId: String,
-    val conversationId: String,
-    val senderId: String,
-    val recipientId: String,
-    val createdAtEpochMillis: Long,
-    val plaintext: String,
-    val direction: MessageDirection,
-    val deliveryState: MessageDeliveryState
-)
-
 /**
  * Per-device message history encrypted at rest with an AES-256-GCM key held by
- * Android Keystore. Each record is stored in the app-private files directory.
- * This is a local copy only; it is not synchronized or backed up to a server.
+ * Android Keystore. V2 records authenticate their storage filename as GCM AAD.
+ * V1 records remain readable for an in-place, backward-compatible upgrade.
  */
 class EncryptedMessageHistoryStore(context: Context) {
     private val directory = File(context.applicationContext.filesDir, "nexor_history_v1").apply {
@@ -49,13 +38,14 @@ class EncryptedMessageHistoryStore(context: Context) {
             .put("deliveryState", record.deliveryState.name)
             .toString()
             .toByteArray(Charsets.UTF_8)
+        require(payload.size <= MAX_PLAINTEXT_BYTES) { "Message history record is too large" }
 
+        val target = recordFile(record.messageId)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, loadOrCreateKey())
+        cipher.updateAAD(aadFor(target.name))
         val ciphertext = cipher.doFinal(payload)
-        val iv = cipher.iv
-        val packed = byteArrayOf(iv.size.toByte()) + iv + ciphertext
-        val target = recordFile(record.messageId)
+        val packed = V2_MAGIC + cipher.iv + ciphertext
         val temp = File(directory, target.name + ".tmp")
         FileOutputStream(temp).use { it.write(packed); it.fd.sync() }
         if (!temp.renameTo(target)) {
@@ -112,16 +102,30 @@ class EncryptedMessageHistoryStore(context: Context) {
     }
 
     private fun decryptRecord(file: File): LocalMessageRecord {
+        require(file.length() in (MIN_PACKED_BYTES.toLong())..MAX_PACKED_BYTES.toLong()) {
+            "Invalid message history record size"
+        }
         val packed = file.readBytes()
-        require(packed.size > 13)
-        val ivLength = packed[0].toInt() and 0xff
-        require(ivLength == 12 && packed.size > 1 + ivLength + 16)
-        val iv = packed.copyOfRange(1, 1 + ivLength)
-        val ciphertext = packed.copyOfRange(1 + ivLength, packed.size)
+        val isV2 = packed.size >= V2_MAGIC.size && packed.copyOfRange(0, V2_MAGIC.size).contentEquals(V2_MAGIC)
+        val iv: ByteArray
+        val ciphertext: ByteArray
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, loadOrCreateKey(), GCMParameterSpec(128, iv))
+        if (isV2) {
+            require(packed.size > V2_MAGIC.size + GCM_IV_BYTES + GCM_TAG_BYTES)
+            iv = packed.copyOfRange(V2_MAGIC.size, V2_MAGIC.size + GCM_IV_BYTES)
+            ciphertext = packed.copyOfRange(V2_MAGIC.size + GCM_IV_BYTES, packed.size)
+            cipher.init(Cipher.DECRYPT_MODE, loadOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            cipher.updateAAD(aadFor(file.name))
+        } else {
+            // Legacy V1 layout: [one-byte IV length][12-byte IV][ciphertext + GCM tag].
+            val ivLength = packed[0].toInt() and 0xff
+            require(ivLength == GCM_IV_BYTES && packed.size > 1 + ivLength + GCM_TAG_BYTES)
+            iv = packed.copyOfRange(1, 1 + ivLength)
+            ciphertext = packed.copyOfRange(1 + ivLength, packed.size)
+            cipher.init(Cipher.DECRYPT_MODE, loadOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        }
         val json = JSONObject(String(cipher.doFinal(ciphertext), Charsets.UTF_8))
-        return LocalMessageRecord(
+        val record = LocalMessageRecord(
             messageId = json.getString("messageId"),
             conversationId = json.getString("conversationId"),
             senderId = json.getString("senderId"),
@@ -131,7 +135,13 @@ class EncryptedMessageHistoryStore(context: Context) {
             direction = MessageDirection.valueOf(json.getString("direction")),
             deliveryState = MessageDeliveryState.valueOf(json.getString("deliveryState"))
         )
+        // Also protects legacy records against being copied under another record's filename.
+        require(recordFile(record.messageId).name == file.name) { "Message history filename mismatch" }
+        return record
     }
+
+    private fun aadFor(fileName: String): ByteArray =
+        "NEXOR_LOCAL_HISTORY_V2|$fileName".toByteArray(Charsets.UTF_8)
 
     private fun recordFile(messageId: String): File {
         require(messageId.isNotBlank())
@@ -162,5 +172,23 @@ class EncryptedMessageHistoryStore(context: Context) {
 
     private companion object {
         const val KEY_ALIAS = "nexor_local_history_aes_v1"
+        const val GCM_IV_BYTES = 12
+        const val GCM_TAG_BITS = 128
+        const val GCM_TAG_BYTES = 16
+        const val MAX_PLAINTEXT_BYTES = 1024 * 1024
+        const val MAX_PACKED_BYTES = MAX_PLAINTEXT_BYTES + 128
+        const val MIN_PACKED_BYTES = 4 + GCM_IV_BYTES + GCM_TAG_BYTES + 1
+        val V2_MAGIC = byteArrayOf(0x4e, 0x58, 0x48, 0x32) // "NXH2"
     }
 }
+
+data class LocalMessageRecord(
+    val messageId: String,
+    val conversationId: String,
+    val senderId: String,
+    val recipientId: String,
+    val createdAtEpochMillis: Long,
+    val plaintext: String,
+    val direction: MessageDirection,
+    val deliveryState: MessageDeliveryState
+)
