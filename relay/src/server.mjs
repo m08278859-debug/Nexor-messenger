@@ -114,7 +114,12 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
     if (expiresAt > now() + DEFAULT_TTL_SECONDS * 1000) {
       throw Object.assign(new Error("Expiry exceeds the configured seven-day TTL"), { status: 400 });
     }
-    validateEnvelope({ id, ciphertext, expiresAt }, now());
+    try {
+      validateEnvelope({ id, ciphertext, expiresAt }, now());
+    } catch (error) {
+      error.status = 400;
+      throw error;
+    }
     const sha256 = createHash("sha256").update(ciphertext).digest("hex");
     const client = await pool.connect();
     let reserved = false;
@@ -173,7 +178,7 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
     if (!row.rowCount) return null;
     const item = row.rows[0];
     if (new Date(item.expires_at).getTime() <= now()) {
-      await storage.deleteEnvelope(id).catch(() => {});
+      await storage.deleteEnvelope(id);
       await pool.query("DELETE FROM relay_envelopes WHERE id=$1", [id]);
       return null;
     }
@@ -222,8 +227,12 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
       "SELECT id FROM relay_envelopes WHERE expires_at <= NOW() OR (status='uploading' AND created_at < NOW() - INTERVAL '10 minutes') LIMIT 100"
     );
     for (const row of expired.rows) {
-      await storage.deleteEnvelope(row.id).catch(() => {});
-      await pool.query("DELETE FROM relay_envelopes WHERE id=$1", [row.id]);
+      try {
+        await storage.deleteEnvelope(row.id);
+        await pool.query("DELETE FROM relay_envelopes WHERE id=$1", [row.id]);
+      } catch {
+        // Keep metadata so the next cleanup pass can retry deletion.
+      }
     }
     return expired.rowCount;
   }
