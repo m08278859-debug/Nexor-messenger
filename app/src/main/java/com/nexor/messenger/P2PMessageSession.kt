@@ -22,8 +22,9 @@ class P2PMessageSession(
     private val replayGuard: MessageReplayGuard,
     private val historyStore: EncryptedMessageHistoryStore,
     private val listener: Listener,
-    private val fallbackRelayClient: FallbackRelayClient? = null,
-    private val turnServerConfig: TurnServerConfig? = null
+    fallbackRelayClient: FallbackRelayClient? = null,
+    turnServerConfig: TurnServerConfig? = null,
+    private val strictServerless: Boolean = true
 ) {
     interface Listener {
         fun onConnectionState(state: String)
@@ -33,6 +34,8 @@ class P2PMessageSession(
         fun onDeliveryConfirmed(messageId: String) {}
     }
 
+    private val activeFallbackRelayClient = if (strictServerless) null else fallbackRelayClient
+    private val activeTurnServerConfig = if (strictServerless) null else turnServerConfig
     private val olm = VodozemacCryptoCore(context)
     private val sessionStore = VodozemacSessionStore(context)
     private val remoteOlmBundle = JSONObject(remoteOlmPublicBundleJson)
@@ -45,7 +48,8 @@ class P2PMessageSession(
     private val transport = WebRtcP2PTransport(
         context = context,
         initiator = initiator,
-        turnServer = turnServerConfig,
+        turnServer = activeTurnServerConfig,
+        serverlessOnly = strictServerless,
         listener = object : WebRtcP2PTransport.Listener {
             override fun onStateChanged(state: String) {
                 listener.onConnectionState(state)
@@ -173,7 +177,7 @@ class P2PMessageSession(
         val shouldUseFallback = !acceptedByP2P || (record.attemptCount >= FALLBACK_AFTER_ATTEMPTS && !record.fallbackQueued)
         val queued = if (shouldUseFallback) {
             try {
-                fallbackRelayClient?.enqueue(record.messageId, remoteUserId, encodedFrame) == true
+                activeFallbackRelayClient?.enqueue(record.messageId, remoteUserId, encodedFrame) == true
             } catch (error: Exception) {
                 listener.onMessageRejected("Резервная доставка пока недоступна: " + (error.message ?: "ошибка сети"))
                 false
@@ -200,7 +204,7 @@ class P2PMessageSession(
      */
     @Synchronized
     fun pollFallbackMailbox(): Int {
-        val relay = fallbackRelayClient ?: return 0
+        val relay = activeFallbackRelayClient ?: return 0
         var processed = 0
         relay.fetchMailbox().forEach { envelope ->
             try {
@@ -352,7 +356,7 @@ class P2PMessageSession(
             try {
                 // Receipts use a distinct relay envelope ID: the message ID already
                 // identifies the original sender's queued chat envelope.
-                fallbackRelayClient?.enqueue("receipt_${UUID.randomUUID()}", remoteUserId, frame)
+                activeFallbackRelayClient?.enqueue("receipt_${UUID.randomUUID()}", remoteUserId, frame)
             } catch (error: Exception) {
                 listener.onMessageRejected("Не удалось отправить квитанцию доставки: " + (error.message ?: "ошибка сети"))
             }
