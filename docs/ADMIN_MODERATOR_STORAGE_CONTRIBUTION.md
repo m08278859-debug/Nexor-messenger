@@ -5,7 +5,7 @@
 - The owner panel keeps its separate local password gate.
 - A separate moderator password store uses its own salt, PBKDF2-HMAC-SHA256 hash and 210,000 iterations. The moderator password must differ from the configured owner password.
 - The owner panel can create or rotate the separate moderator password after owner-panel authentication. The moderator panel has fewer local controls and can stop this phone's storage service.
-- A profile card lets the user voluntarily choose a storage amount in whole GiB, save a device-local contribution preference, view a local node identifier, update the amount, revoke the preference, start the server, and stop it.
+- A profile card lets the user voluntarily choose a storage amount in GiB, including fractions such as the default 1.5 GiB, save a device-local contribution preference, view a local node identifier, update the amount, revoke the preference, start the server, and stop it.
 - Pressing **Create server** starts an Android foreground service with an ongoing notification. The service binds an HTTP storage endpoint to the phone's network interfaces on TCP port 39147.
 - The node stores blocks only inside the app-private `filesDir/nexor_storage_node/chunks` directory. It does not scan or expose photos, downloads, or other personal files.
 - The local node API has a health endpoint and authenticated node/chunk endpoints. It supports upload, download and deletion of opaque blocks, a 1 MiB per-block limit, local quota enforcement, free-space checks, SHA-256 integrity values, and atomic writes.
@@ -27,7 +27,7 @@ Signed requests carry `X-Nexor-Timestamp`, `X-Nexor-Nonce` and `X-Nexor-Signatur
 - There is not yet a user-facing client flow to pair another phone with a node and transfer blocks. The server endpoint is implemented, but end-to-end app-to-app storage transfer has not yet been integrated.
 - The local API uses HTTP rather than TLS. HMAC protects request authentication and the secret is not transmitted, but HTTP does not hide traffic metadata or protect a payload that was not encrypted before upload. Do not send plaintext or sensitive unencrypted files to this prototype.
 - The node API treats blocks as opaque bytes; it does not itself verify that the caller encrypted them end-to-end. The future client/coordinator must encrypt before upload and verify integrity and replication.
-- The selected GiB amount is a quota limit, not preallocated disk space. Actual usage grows only when blocks are uploaded. Android may still stop the service due to battery, memory, or OS policy.
+- The default selected amount is 1.5 GiB; the user may change it or decline participation. The selected GiB amount is a quota limit, not preallocated disk space. Actual usage grows only when blocks are uploaded. Android may still stop the service due to battery, memory, or OS policy.
 - There is no coordinator scheduling, heartbeat, replication, repair, automatic expiry, remote shutdown, abuse control, or cluster-wide accounting.
 - Revoking the contribution stops the service and disables future contribution; stored node blocks are not automatically purged by this prototype.
 - Admin/moderator passwords protect panels only on the device where they are created. They do not authenticate a remote server or grant global account moderation. Global user bans, reports, audit logs, role assignment and cluster-wide storage controls require a deployed server-side identity/role system and server APIs.
