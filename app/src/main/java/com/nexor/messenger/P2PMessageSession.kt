@@ -87,6 +87,12 @@ class P2PMessageSession(
     fun applyRemoteDescription(descriptionJson: String): Boolean =
         transport.applyRemoteDescription(descriptionJson)
 
+    fun prepareAudioCall(): Boolean = transport.prepareAudioCall()
+
+    fun startAudioCall(): Boolean = transport.startAudioCall()
+
+    fun endAudioCall() = transport.endAudioCall()
+
     @Synchronized
     fun send(plaintext: String): Boolean {
         require(plaintext.isNotBlank()) { "Message cannot be empty" }
