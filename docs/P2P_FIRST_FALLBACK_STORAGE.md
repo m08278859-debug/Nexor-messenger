@@ -6,9 +6,9 @@ P2P remains the normal and preferred delivery path. The reserve store is not wri
 
 1. Sender retains its encrypted local outbox copy.
 2. App attempts the existing direct WebRTC P2P path.
-3. Only when direct delivery is unavailable does the optional relay API store the already end-to-end-encrypted Olm frame in a private Backblaze B2 bucket.
-4. Recipient authenticates to the relay and fetches pending ciphertext when direct P2P is unavailable.
-5. Recipient decrypts locally and persists the message in the existing encrypted history store.
+3. If WebRTC refuses the encrypted frame immediately, the optional relay API can store that already end-to-end-encrypted Olm frame in a private Backblaze B2 bucket.
+4. While a chat session is active and its direct data channel is unavailable, the recipient app polls its authenticated mailbox periodically.
+5. Recipient decrypts the frame locally and persists the message in the existing encrypted history store.
 6. Recipient acknowledges persistence to the relay. The current API authenticates the recipient with an individual bearer token and checks the ciphertext SHA-256 before deleting the temporary object.
 7. Sender and recipient retain their independent local history copies. Deleting the relay copy does not delete either device's history.
 
@@ -22,8 +22,12 @@ P2P remains the normal and preferred delivery path. The reserve store is not wri
 
 ## Current implementation boundary
 
-The branch includes a B2 object adapter, P2P-first fallback policy helper, PostgreSQL-backed HTTP mailbox API, bearer-token authentication, 10 GiB quota reservation, seven-day expiry cleanup, and policy tests.
+The branch includes a B2 object adapter, P2P-first fallback policy helper, PostgreSQL-backed HTTP mailbox API, bearer-token authentication, 10 GiB quota reservation, seven-day expiry cleanup, SHA-256 integrity checks, policy tests, and an Android HTTPS client. Android settings store the relay URL and per-user token encrypted with Android Keystore. The sender queues the Olm frame only when the direct transport rejects it; the recipient polls only while the data channel is not open and acknowledges after local decryption/persistence.
 
-It is not yet connected to Android. The Android app still uses its existing local encrypted outbox and direct P2P retry. The relay API's deletion acknowledgement is currently authenticated by the recipient bearer token and checks the ciphertext hash; it is **not** yet a server-verified ECDSA/Tink DeliveryReceipt. User tokens must be securely provisioned to devices. No provider bucket, PostgreSQL instance, relay host, or credentials have been provisioned or deployed.
+Important limitations:
+- This does not yet handle the case where WebRTC accepts a frame but the recipient never confirms delivery. That needs a durable ciphertext retry/timeout design so the same Olm frame can be replayed safely.
+- The relay API's deletion acknowledgement is currently authenticated by the recipient bearer token and checks the ciphertext hash; it is **not** yet a server-verified ECDSA/Tink DeliveryReceipt.
+- The recipient must have an established, persisted Olm session with the sender. The initial Olm handshake itself still requires P2P.
+- User tokens must be securely provisioned to devices. No provider bucket, PostgreSQL instance, relay host, or credentials have been provisioned or deployed.
 
-Before production, integrate Android send/fetch/ack without replacing P2P, implement server-side verification of the existing signed recipient receipt, provision credentials safely, deploy behind HTTPS, and test offline/restart/provider-failure scenarios on two physical Android devices. Keep the sender's local outbox authoritative if the reserve service is unavailable.
+Before production, provision credentials safely, deploy behind HTTPS, implement server-side verification of the existing signed recipient receipt, handle no-ack timeout cases, and test offline/restart/provider-failure scenarios on two physical Android devices. Keep the sender's local outbox authoritative if the reserve service is unavailable.
