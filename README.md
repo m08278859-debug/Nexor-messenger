@@ -11,7 +11,7 @@ Android-first peer-to-peer messenger prototype. Current Android app version: **0
 - Signed message envelopes binding sender, recipient, conversation, timestamp, message ID, and ciphertext.
 - Legacy Nexter ID directory and registration code remain in the repository, but the strict serverless chat flow does not start or query that directory. Contacts exchange public identity bundles directly and compare the complete SHA-256 fingerprint out-of-band.
 - Manual contact public-key import, full SHA-256 fingerprint comparison, explicit confirmation for key changes, and a local list of verified contacts.
-- WebRTC reliable/ordered data-channel messaging. In strict serverless mode, offer/answer JSON is exchanged manually; legacy WSS signaling client and Railway deployment code remain in the repository but are not used by the chat flow.
+- WebRTC reliable/ordered data-channel messaging. The app now attempts encrypted, signed offer/answer signaling through the public libp2p Kademlia/IPNS DHT; manual SDP exchange remains as a fallback if DHT discovery or publishing fails. Media and chat payloads still travel directly between peers.
 - Signed delivery receipts, encrypted local history, duplicate protection, and retry of unacknowledged outgoing messages.
 - Text chat bubbles, delivery states, and a compact message composer.
 - Small file attachments up to 96 KiB, carried inside the normal signed/encrypted message and saved by the recipient through Android's document picker.
@@ -45,10 +45,10 @@ contact-key verification, replay handling, and real two-device tests pass.
 
 ## Known limitations — not production-ready
 
-- Strict serverless mode intentionally disables STUN and TURN. Direct connections may fail across different networks, carrier NATs, firewalls, or client-isolated Wi-Fi.
+- Strict serverless mode intentionally disables STUN and TURN. DHT signaling can exchange encrypted SDP automatically, but it does not relay media or solve NAT traversal. Direct calls may fail across different networks, carrier NATs, firewalls, or client-isolated Wi-Fi; a correctly deployed TURN service is still needed for reliable reachability.
 - No successful two-independent-device integration test has been recorded yet. Test on the same Wi-Fi and across different networks before relying on it.
 - Push notifications while the app is closed or the process is stopped are not implemented. Current notifications require an active P2P session.
-- Attachments are limited to 96 KiB; large-file chunking, resumable transfer, previews, and media galleries are not implemented.
+- Small chat attachments are limited to 96 KiB. Large files use the separate chunked P2P file-transfer path. Received voice notes and short video messages have basic inline playback, but they are not yet stored as typed message records in the chat history and there is no media gallery.
 - Legacy directory deployment still requires its historical Railway persistent-volume configuration, but strict serverless chat does not call that service. The directory code is retained for compatibility and is not part of this mode.
 - There is no offline message mailbox/store-and-forward service. Pending messages remain in the sender's encrypted local outbox and can be retried when both devices are online and directly reachable.
 - The current screen is a prototype chat flow, not yet a full multi-conversation inbox with search, avatars, and profile pages.
@@ -62,7 +62,7 @@ Do not use this prototype for sensitive private conversations or describe it as 
 - Offer/answer signaling is exchanged manually between trusted contacts in strict serverless mode. Do not send private keys or message history as part of this exchange.
 - After negotiation, chat payloads travel over the WebRTC data channel using the app's Olm-protected message frames and signed delivery receipts.
 - Direct P2P may expose network-address metadata to the other peer. With host candidates only, connectivity is intentionally limited to directly reachable peers.
-- The LAN NSD helper exists but is not yet wired into automatic session negotiation. Until that is implemented and tested, manual offer/answer exchange remains required.
+- The LAN NSD helper is not yet wired into automatic session negotiation. DHT-based SDP exchange is now attempted first, with manual offer/answer as a fallback.
 - Each device keeps its own encrypted local copy. There is no central conversation-history database.
 
 ## Build
