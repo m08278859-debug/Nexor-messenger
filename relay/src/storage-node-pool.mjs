@@ -5,7 +5,8 @@ export const DEFAULT_NODE_LEASE_MS = 90_000;
 /**
  * Plans placement across explicitly opted-in Nexor storage nodes.
  * Nodes are eligible only while their heartbeat lease is fresh and their
- * ordinary users advertise exactly 1 GiB; admins/moderators may advertise more.\n * Elevated roles must come from trusted coordinator records, not client-supplied claims. This function is pure: callers
+ * ordinary users advertise exactly 1 GiB; admins/moderators may advertise more.
+ * Elevated roles must come from trusted coordinator records, not client-supplied claims. This function is pure: callers
  * must persist reservations transactionally before accepting an upload.
  */
 export function planStoragePlacement(nodes, requiredBytes, now = Date.now(), leaseMs = DEFAULT_NODE_LEASE_MS) {
