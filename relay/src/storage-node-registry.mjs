@@ -1,4 +1,5 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { planStoragePlacement } from "./storage-node-pool.mjs";
 
 export const STORAGE_NODE_LEASE_MS = 90_000;
 export const MIN_STORAGE_NODE_BYTES = 1024 ** 3;
@@ -43,6 +44,18 @@ export function createStorageNodeRegistry({ pool, roles = new Map(), now = () =>
         ON storage_nodes(enabled, last_heartbeat_at);
       CREATE INDEX IF NOT EXISTS storage_nodes_owner_idx
         ON storage_nodes(owner_id);
+      CREATE TABLE IF NOT EXISTS storage_reservations (
+        reservation_id VARCHAR(64) NOT NULL,
+        node_id VARCHAR(128) NOT NULL REFERENCES storage_nodes(node_id),
+        owner_id VARCHAR(64) NOT NULL,
+        bytes BIGINT NOT NULL CHECK (bytes > 0),
+        status VARCHAR(16) NOT NULL CHECK (status IN ('reserved','stored','released')),
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY(reservation_id,node_id)
+      );
+      CREATE INDEX IF NOT EXISTS storage_reservations_active_idx
+        ON storage_reservations(node_id,status,expires_at);
     `);
   }
 
@@ -79,6 +92,68 @@ export function createStorageNodeRegistry({ pool, roles = new Map(), now = () =>
     );
     if (!result.rowCount) throw Object.assign(new Error("Unknown node token or usage exceeds quota"), { status: 401 });
     return result.rows[0];
+  }
+
+  async function reservePlacement(ownerId, requiredBytes) {
+    if (!Number.isSafeInteger(requiredBytes) || requiredBytes <= 0) {
+      throw Object.assign(new Error("Invalid encrypted payload size"), { status: 400 });
+    }
+    const client = await pool.connect();
+    const reservationId = randomUUID();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(781923105)");
+      const nodeResult = await client.query(
+        `SELECT node_id,role,quota_bytes,used_bytes,enabled,last_heartbeat_at
+         FROM storage_nodes
+         WHERE enabled=TRUE AND last_heartbeat_at >= to_timestamp($1 / 1000.0) - INTERVAL '90 seconds'
+         ORDER BY node_id FOR UPDATE`,
+        [now()]
+      );
+      const reservationResult = await client.query(
+        `SELECT node_id,COALESCE(SUM(bytes),0)::bigint AS reserved_bytes
+         FROM storage_reservations
+         WHERE status='reserved' AND expires_at > NOW()
+         GROUP BY node_id`
+      );
+      const reservedByNode = new Map(reservationResult.rows.map((row) => [row.node_id, Number(row.reserved_bytes)]));
+      const candidates = nodeResult.rows.map((row) => ({
+        nodeId: row.node_id,
+        role: row.role,
+        enabled: row.enabled,
+        status: "online",
+        quotaBytes: Number(row.quota_bytes),
+        usedBytes: Number(row.used_bytes) + (reservedByNode.get(row.node_id) ?? 0),
+        heartbeatAt: new Date(row.last_heartbeat_at).getTime()
+      }));
+      const plan = planStoragePlacement(candidates, requiredBytes, now());
+      if (!plan) {
+        await client.query("ROLLBACK");
+        return null;
+      }
+      for (const allocation of plan.allocations) {
+        await client.query(
+          `INSERT INTO storage_reservations(reservation_id,node_id,owner_id,bytes,status,expires_at)
+           VALUES($1,$2,$3,$4,'reserved',NOW() + INTERVAL '10 minutes')`,
+          [reservationId, allocation.nodeId, ownerId, allocation.bytes]
+        );
+      }
+      await client.query("COMMIT");
+      return { reservationId, requiredBytes, allocations: plan.allocations, expiresInSeconds: 600 };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async function releaseReservation(ownerId, reservationId) {
+    const result = await pool.query(
+      "UPDATE storage_reservations SET status='released' WHERE reservation_id=$1 AND owner_id=$2 AND status='reserved' RETURNING reservation_id",
+      [reservationId, ownerId]
+    );
+    return result.rowCount > 0;
   }
 
   async function authenticateNode(token, nodeId) {
@@ -136,5 +211,5 @@ export function createStorageNodeRegistry({ pool, roles = new Map(), now = () =>
     return result.rowCount > 0;
   }
 
-  return { migrate, register, heartbeat, authenticateNode, stats, listNodes, revoke };
+  return { migrate, register, heartbeat, authenticateNode, reservePlacement, releaseReservation, stats, listNodes, revoke };
 }
