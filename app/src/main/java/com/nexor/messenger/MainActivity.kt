@@ -223,6 +223,11 @@ private fun HomeScreen(
     var moderatorError by remember { mutableStateOf("") }
     val contributionStore = remember(appContext) { StorageContributionStore(appContext) }
     val savedContribution = remember(appContext) { contributionStore.read() }
+    val nodeRuntimeStore = remember(appContext) { StorageNodeRuntimeStore(appContext) }
+    val initialNodeRuntime = remember(appContext) { nodeRuntimeStore.read() }
+    var nodeRunning by remember { mutableStateOf(initialNodeRuntime.running) }
+    var nodeEndpoint by remember { mutableStateOf(initialNodeRuntime.endpoint) }
+    var nodeRuntimeMessage by remember { mutableStateOf(initialNodeRuntime.message) }
     var contributionGb by remember { mutableStateOf(if (savedContribution.gigabytes > 0) savedContribution.gigabytes.toString() else "5") }
     var contributionEnabled by remember { mutableStateOf(savedContribution.enabled) }
     var contributionNodeId by remember { mutableStateOf(savedContribution.nodeId.orEmpty()) }
@@ -617,8 +622,11 @@ private fun HomeScreen(
                                 onClick = {
                                     coroutineScope.launch {
                                         try {
+                                            StorageNodeService.stop(appContext)
                                             val state = withContext(Dispatchers.IO) { contributionStore.disable() }
                                             contributionEnabled = state.enabled
+                                            nodeRunning = false
+                                            nodeRuntimeMessage = "Узел остановлен модератором."
                                             contributionStatus = "Пожертвование отключено на этом устройстве."
                                         } catch (error: Exception) {
                                             moderatorError = error.message ?: "Не удалось отключить пожертвование."
@@ -772,11 +780,26 @@ private fun HomeScreen(
                         } else {
                             coroutineScope.launch {
                                 try {
+                                    if (nodeRunning) {
+                                        StorageNodeService.stop(appContext)
+                                        delay(300)
+                                    }
                                     val state = withContext(Dispatchers.IO) { contributionStore.enable(amount) }
                                     contributionEnabled = state.enabled
                                     contributionGb = state.gigabytes.toString()
                                     contributionNodeId = state.nodeId.orEmpty()
-                                    contributionStatus = "Заявка на ${state.gigabytes} ГБ сохранена. Отдельный узел зарегистрирован локально, но ещё не подключён к сети."
+                                    StorageNodeService.start(appContext)
+                                    var runtime = withContext(Dispatchers.IO) { nodeRuntimeStore.read() }
+                                    repeat(10) {
+                                        if (runtime.running || runtime.message.startsWith("Не удалось")) return@repeat
+                                        delay(300)
+                                        runtime = withContext(Dispatchers.IO) { nodeRuntimeStore.read() }
+                                    }
+                                    nodeRunning = runtime.running
+                                    nodeEndpoint = runtime.endpoint
+                                    nodeRuntimeMessage = runtime.message
+                                    contributionStatus = if (runtime.running) "Сервер Nexor создан и запущен на этом устройстве."
+                                        else runtime.message.ifBlank { "Служба запускается. Проверь уведомление Nexor." }
                                 } catch (error: Exception) {
                                     contributionStatus = error.message ?: "Не удалось сохранить пожертвование."
                                 }
@@ -784,13 +807,38 @@ private fun HomeScreen(
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text(if (contributionEnabled) "Обновить объём" else "Подтвердить пожертвование") }
+                ) { Text(if (contributionEnabled) "Перезапустить сервер / изменить объём" else "Создать сервер") }
+                if (nodeRunning) {
+                    Text("СЕРВЕР АКТИВЕН", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text("Адрес локальной сети: " + nodeEndpoint, fontSize = 12.sp)
+                    Text("Порт: 39147 · ID: " + contributionNodeId, fontSize = 11.sp)
+                } else {
+                    Text("Сервер не запущен.", fontSize = 12.sp)
+                }
+                if (nodeRuntimeMessage.isNotBlank()) Text(nodeRuntimeMessage, fontSize = 11.sp)
+                OutlinedButton(
+                    onClick = {
+                        StorageNodeService.stop(appContext)
+                        coroutineScope.launch {
+                            delay(300)
+                            val runtime = withContext(Dispatchers.IO) { nodeRuntimeStore.read() }
+                            nodeRunning = runtime.running
+                            nodeEndpoint = runtime.endpoint
+                            nodeRuntimeMessage = runtime.message
+                        }
+                    },
+                    enabled = nodeRunning,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Остановить сервер") }
                 OutlinedButton(
                     onClick = {
                         coroutineScope.launch {
                             try {
+                                StorageNodeService.stop(appContext)
                                 val state = withContext(Dispatchers.IO) { contributionStore.disable() }
                                 contributionEnabled = state.enabled
+                                nodeRunning = false
+                                nodeRuntimeMessage = "Узел остановлен."
                                 contributionStatus = "Пожертвование отключено. Файлы пользователя не затрагиваются."
                             } catch (error: Exception) {
                                 contributionStatus = error.message ?: "Не удалось отключить пожертвование."
@@ -802,7 +850,7 @@ private fun HomeScreen(
                 ) { Text("Отозвать пожертвование") }
                 Text(contributionStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                 if (contributionNodeId.isNotBlank()) Text("ID узла: $contributionNodeId", fontSize = 10.sp)
-                Text("Важно: сейчас сохраняется только твоё согласие и выбранный объём. Реальное хранение на телефонах, сетевое распределение и автоматический запуск узлов ещё не реализованы. Пока приложение не занимает выбранное место и не передаёт файлы.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Text("Сервер принимает до 1 МБ за один блок и хранит блоки в закрытой папке приложения. Подключение доступно только устройствам в той же локальной сети; глобальный координатор, доступ через интернет, автоматическое распределение и репликация ещё не подключены. Используй только объём, который готов предоставить.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
             }
         }
         Spacer(Modifier.height(20.dp))
