@@ -1,16 +1,35 @@
-# Nexor P2P-first temporary fallback
+# Nexor P2P-first temporary fallback relay
 
-P2P is the normal delivery path. Backblaze B2 is a temporary reserve used only when direct P2P delivery cannot complete. The relay stores end-to-end-encrypted ciphertext only.
+P2P remains the normal delivery path. The relay is a separate, optional mailbox used only when direct P2P cannot complete. It stores opaque end-to-end encrypted Olm frames in a private Backblaze B2 bucket. It does not replace P2P or hold plaintext or Olm keys.
 
-## Capacity
-10 GB free-tier design ceiling. Enforce an atomic aggregate quota before accepting uploads; never silently permit paid overage. Provider pricing and billing units must be checked before launch.
+## Included in this branch
+- Backblaze B2 S3-compatible ciphertext adapter.
+- P2P-first fallback policy helper and unit tests.
+- HTTP API for sender enqueue, recipient mailbox fetch, and recipient acknowledgement.
+- PostgreSQL metadata, advisory-lock quota reservation, 10 GiB hard cap, seven-day TTL, and periodic expiry cleanup.
+- Bearer-token authentication with token hashes held in process memory; token values are provided only through server environment configuration.
+- Ciphertext SHA-256 integrity verification on retrieval.
 
-## Flow
-P2P succeeds → no cloud write.
-P2P unavailable → sender keeps its encrypted local outbox copy and fallback relay may store ciphertext.
-Recipient retrieves the queued ciphertext when direct P2P is unavailable → persists locally → sends signed receipt.
-Relay verifies the recipient signature and routing identity → deletes the temporary object.
-If B2 is unavailable or full, keep the sender's local pending copy and retry later.
+## API
+- `GET /health`
+- `POST /v1/envelopes` authenticated sender: `{ "id", "recipientId", "ciphertextBase64", "expiresAt" }`
+- `GET /v1/mailbox` authenticated recipient: returns up to 20 queued ciphertext envelopes.
+- `GET /v1/envelopes/{id}` authenticated recipient fetch.
+- `POST /v1/envelopes/{id}/ack` authenticated recipient: `{ "messageId", "persisted": true, "sha256" }`; the relay deletes the B2 object only after recipient authentication and matching content hash.
 
-## Not yet production-ready
-No public authenticated relay API, recipient mailbox authorization, real signed-receipt verification endpoint, atomic aggregate quota accounting, scheduled TTL cleanup, Android fallback integration, bucket credentials, or deployment is included. Do not expose the adapter directly to the internet. Credentials belong only in the relay host's secret manager, never in the Android app or chat.
+## Server configuration
+Requires Node 20+, PostgreSQL, a private B2 bucket, and TLS at the hosting edge:
+- `DATABASE_URL`
+- `NEXOR_RELAY_USERS_JSON`: JSON object mapping provisioned Nexor user IDs to individual random bearer tokens (minimum 32 bytes). Do not commit this value.
+- `B2_S3_ENDPOINT`, `B2_REGION`, `B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET`
+- Optional `NEXOR_RELAY_MAX_BYTES` (cannot exceed 10 GiB), `PORT`, `HOST`, `PGSSLMODE`.
+
+Never put B2 credentials or bearer tokens in Android source, Git, screenshots, or chat. The service must be served over HTTPS. The relay is not deployed by this repository change.
+
+## Important integration/release gaps
+- Android does not yet call these API routes. The existing app still uses its encrypted local outbox and P2P retry path only.
+- The API acknowledgement is authorized by the recipient's bearer token and ciphertext hash; it is not yet a server-verified ECDSA/Tink signed DeliveryReceipt. Do not describe this as cryptographic receipt verification.
+- User tokens must be securely provisioned to devices; the current local-only profile flow does not register relay credentials.
+- No B2 bucket, PostgreSQL instance, relay host, or provider credentials have been provisioned.
+- End-to-end tests on two Android devices, provider outage tests, TLS deployment checks, rate limiting, and external security review remain required.
+- If the relay is full or unavailable, the sender's existing encrypted local outbox remains authoritative. Never mark a message delivered merely because it was queued.
