@@ -11,11 +11,22 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /** User-started foreground service hosting this phone's local-network storage node. */
 class StorageNodeService : Service() {
     @Volatile private var nodeServer: StorageNodeServer? = null
     private val runtime by lazy { StorageNodeRuntimeStore(applicationContext) }
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var coordinatorJob: Job? = null
+    private val coordinatorTokenStore by lazy { StorageCoordinatorTokenStore(applicationContext) }
 
     override fun onCreate() {
         super.onCreate()
@@ -49,7 +60,8 @@ class StorageNodeService : Service() {
                     )
                     server.start()
                     nodeServer = server
-                    runtime.set(true, message = "Узел запущен. Принимает данные только через локальную сеть.")
+                    runtime.set(true, message = "Локальный узел запущен. Подключение к общему пулу проверяется…")
+                    startCoordinatorHeartbeat(contribution, server)
                     getSystemService(NotificationManager::class.java)
                         .notify(NOTIFICATION_ID, notification("Узел активен · порт " + StorageNodeServer.DEFAULT_PORT))
                 } catch (error: Exception) {
@@ -62,7 +74,50 @@ class StorageNodeService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun startCoordinatorHeartbeat(contribution: StorageContribution, server: StorageNodeServer) {
+        coordinatorJob?.cancel()
+        coordinatorJob = serviceScope.launch {
+            val config = FallbackRelayConfigStore(applicationContext).read()
+            if (config == null) {
+                runtime.set(true, message = "Локальный узел активен. HTTPS-координатор не настроен; общий пул пока недоступен.")
+                return@launch
+            }
+            val coordinator = StorageCoordinatorClient(config)
+            var token: String? = null
+            while (isActive) {
+                try {
+                    if (token == null) {
+                        val quotaBytes = (contribution.gigabytes * 1024.0 * 1024.0 * 1024.0).toLong()
+                        token = coordinator.register(contribution.nodeId!!, quotaBytes).nodeToken
+                        coordinatorTokenStore.save(token!!)
+                    }
+                    coordinator.heartbeat(
+                        contribution.nodeId!!,
+                        token!!,
+                        server.storageUsedBytes(),
+                        enabled = true
+                    )
+                    runtime.set(true, message = "Узел зарегистрирован в общем пуле Nexor. Сигнал онлайн обновлён.")
+                } catch (error: Exception) {
+                    runtime.set(true, message = "Локальный узел активен; координатор недоступен: ${error.message ?: "ошибка сети"}")
+                }
+                delay(30_000)
+            }
+        }
+    }
+
     private fun stopNode() {
+        coordinatorJob?.cancel()
+        val contribution = StorageContributionStore(applicationContext).read()
+        val token = coordinatorTokenStore.read()
+        val config = FallbackRelayConfigStore(applicationContext).read()
+        if (contribution.nodeId != null && token != null && config != null) {
+            serviceScope.launch {
+                runCatching {
+                    StorageCoordinatorClient(config).heartbeat(contribution.nodeId, token, nodeServer?.storageUsedBytes() ?: 0L, enabled = false)
+                }
+            }
+        }
         nodeServer?.close()
         nodeServer = null
         runtime.set(false, message = "Узел остановлен. Новые подключения не принимаются.")
@@ -73,6 +128,8 @@ class StorageNodeService : Service() {
         nodeServer?.close()
         nodeServer = null
         if (wasRunning) runtime.set(false, message = "Служба узла остановлена системой.")
+        coordinatorJob?.cancel()
+        serviceScope.cancel()
         super.onDestroy()
     }
 
