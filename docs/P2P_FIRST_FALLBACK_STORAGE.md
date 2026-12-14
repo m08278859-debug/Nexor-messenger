@@ -31,3 +31,14 @@ Important limitations:
 - User tokens must be securely provisioned to devices. No provider bucket, PostgreSQL instance, relay host, or credentials have been provisioned or deployed.
 
 Before production, provision credentials safely, deploy behind HTTPS, implement server-side verification of the existing signed recipient receipt, test offline/restart/provider-failure scenarios on two physical Android devices. Keep the sender's local outbox authoritative if the reserve service is unavailable.
+
+## TURN support for difficult networks
+
+The Android client can now accept an operator-provisioned TURN server:
+- ICE includes the built-in public STUN discovery endpoints plus an optional configured TURN URL.
+- TURN username and credential are encrypted at rest with Android Keystore in a separate app-private config file.
+- Changing or clearing TURN settings requires reconnecting the P2P session.
+- No TURN host, domain, account, or credentials are provisioned by this repository. The settings do not make TURN available until an operator deploys a TURN service and issues per-device or short-lived credentials.
+- TURN relays encrypted WebRTC transport packets; Olm end-to-end encryption remains applied to message payloads before transport.
+
+Current limitations remain: the app still uses manually exchanged/published SDP after ICE gathering, and the repository does not yet include a TURN deployment, credential-issuing service, or two-device carrier/NAT test matrix. Do not treat TURN configuration support as proof that every network can connect.
