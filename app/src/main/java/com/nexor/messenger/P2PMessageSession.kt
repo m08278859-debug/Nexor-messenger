@@ -99,9 +99,11 @@ class P2PMessageSession(
     fun retryPending(): Int {
         if (olmSessionId == null) return 0
         var accepted = 0
-        historyStore.pendingOutgoing(conversationId).forEach { record ->
-            if (transmit(record)) accepted++
-        }
+        historyStore.pendingOutgoing(conversationId)
+            .filter { it.nextAttemptAtEpochMillis <= System.currentTimeMillis() }
+            .forEach { record ->
+                if (transmit(record)) accepted++
+            }
         return accepted
     }
 
@@ -152,18 +154,31 @@ class P2PMessageSession(
             .toString()
         val encrypted = olm.encryptMessage(sessionId, payload)
         val encodedFrame = MessageWireFrameCodec.encodeOlm(encrypted)
-        val accepted = transport.sendText(encodedFrame)
-        if (accepted) {
-            historyStore.save(record.copy(deliveryState = MessageDeliveryState.SENT_TO_TRANSPORT))
-            return true
-        }
-        val queued = try {
-            fallbackRelayClient?.enqueue(record.messageId, remoteUserId, encodedFrame) == true
-        } catch (error: Exception) {
-            listener.onMessageRejected("Резервная доставка пока недоступна: " + (error.message ?: "ошибка сети"))
-            false
-        }
-        return queued
+        // WebRTC send() only means the local data channel accepted the bytes.
+        // It is not a recipient delivery acknowledgement. Keep the encrypted
+        // outbox record pending and retry with bounded exponential backoff.
+        val acceptedByP2P = transport.sendText(encodedFrame)
+        val shouldUseFallback = !acceptedByP2P || (record.attemptCount >= FALLBACK_AFTER_ATTEMPTS && !record.fallbackQueued)
+        val queued = if (shouldUseFallback) {
+            try {
+                fallbackRelayClient?.enqueue(record.messageId, remoteUserId, encodedFrame) == true
+            } catch (error: Exception) {
+                listener.onMessageRejected("Резервная доставка пока недоступна: " + (error.message ?: "ошибка сети"))
+                false
+            }
+        } else false
+
+        val now = System.currentTimeMillis()
+        val attempt = record.attemptCount + 1
+        historyStore.save(
+            record.copy(
+                deliveryState = if (acceptedByP2P || queued) MessageDeliveryState.SENT_TO_TRANSPORT else MessageDeliveryState.PENDING,
+                attemptCount = attempt,
+                nextAttemptAtEpochMillis = now + P2PRetryPolicy.delayMillis(attempt),
+                fallbackQueued = record.fallbackQueued || queued
+            )
+        )
+        return acceptedByP2P || queued
     }
 
     /**
@@ -327,4 +342,8 @@ class P2PMessageSession(
     }
 
     fun close() = transport.close()
+
+    private companion object {
+        const val FALLBACK_AFTER_ATTEMPTS = 3
+    }
 }
