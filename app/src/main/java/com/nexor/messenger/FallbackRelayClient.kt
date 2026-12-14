@@ -27,7 +27,12 @@ class FallbackRelayClient(baseUrl: String, private val bearerToken: String) {
         require(bearerToken.length in 32..512)
     }
 
-    fun enqueue(messageId: String, recipientId: String, encryptedFrame: String): Boolean {
+    fun enqueue(
+        messageId: String,
+        recipientId: String,
+        encryptedFrame: String,
+        scheduledAtEpochMillis: Long? = null
+    ): Boolean {
         require(messageId.isNotBlank() && recipientId.isNotBlank())
         val bytes = encryptedFrame.toByteArray(Charsets.UTF_8)
         val body = JSONObject()
@@ -35,6 +40,7 @@ class FallbackRelayClient(baseUrl: String, private val bearerToken: String) {
             .put("recipientId", recipientId)
             .put("ciphertextBase64", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
             .put("expiresAt", System.currentTimeMillis() + 7L * 24L * 60L * 60L * 1000L)
+            .apply { if (scheduledAtEpochMillis != null) put("scheduledAt", scheduledAtEpochMillis) }
             .toString()
         val response = execute(
             Request.Builder().url("$root/v1/envelopes")
