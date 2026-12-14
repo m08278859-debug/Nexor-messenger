@@ -2,9 +2,9 @@ name: Android build
 
 on:
   push:
-    branches: [ "main", "feature/e2ee-message-core", "feature/nexter-ui-refresh", "feature/nexter-mesh-discovery", "feature/vodozemac-e2ee-core", "feature/p2p-first-fallback-storage" ]
+    branches: [ "main", "feature/e2ee-message-core", "feature/nexter-ui-refresh", "feature/nexter-mesh-discovery", "feature/vodozemac-e2ee-core", "feature/p2p-first-fallback-storage", "feature/strict-serverless-p2p" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "feature/p2p-first-fallback-storage" ]
   workflow_dispatch:
 
 jobs:
