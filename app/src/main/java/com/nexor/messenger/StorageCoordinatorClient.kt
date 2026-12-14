@@ -24,6 +24,13 @@ data class StorageCoordinatorStats(
     val usedBytes: Long,
     val reservedBytes: Long
 )
+data class StorageCoordinatorNode(
+    val nodeId: String,
+    val role: String,
+    val quotaBytes: Long,
+    val usedBytes: Long,
+    val online: Boolean
+)
 
 /** HTTPS-only client for registering this phone in the shared storage pool. */
 internal class StorageCoordinatorClient(config: FallbackRelayConfig) {
@@ -122,6 +129,29 @@ internal class StorageCoordinatorClient(config: FallbackRelayConfig) {
                 usedBytes = json.optLong("usedBytes"),
                 reservedBytes = json.optLong("reservedBytes")
             )
+        }
+    }
+
+    fun fetchNodes(): List<StorageCoordinatorNode> {
+        val response = execute(
+            Request.Builder().url("$root/v1/storage/nodes")
+                .header("Authorization", "Bearer $userToken")
+                .get().build()
+        )
+        return response.use {
+            if (!it.isSuccessful) throw IllegalStateException("Нет доступа к списку узлов (HTTP ${it.code}).")
+            val array = JSONObject(it.body?.string().orEmpty()).optJSONArray("nodes") ?: return@use emptyList()
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val id = item.optString("nodeId")
+                if (id.isBlank()) null else StorageCoordinatorNode(
+                    nodeId = id,
+                    role = item.optString("role", "USER"),
+                    quotaBytes = item.optLong("quotaBytes"),
+                    usedBytes = item.optLong("usedBytes"),
+                    online = item.optBoolean("online")
+                )
+            }
         }
     }
 
