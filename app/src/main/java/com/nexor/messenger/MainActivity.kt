@@ -202,6 +202,7 @@ private fun HomeScreen(
     initialInviteId: String,
     onReset: () -> Unit
 ) {
+    val appContext = LocalContext.current.applicationContext
     var selectedTab by remember { mutableIntStateOf(0) }
     var contactIdInput by remember { mutableStateOf(initialInviteId) }
     var contactLookupMessage by remember { mutableStateOf(if (initialInviteId.isNotBlank()) "Приглашение получено от Nexter ID: $initialInviteId" else "") }
@@ -264,7 +265,6 @@ private fun HomeScreen(
     var remoteVideoReady by remember { mutableStateOf(false) }
     var videoCallStatus by remember { mutableStateOf("Видеозвонок не активен.") }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    val appContext = LocalContext.current.applicationContext
     val fileTransferReceiver = remember(appContext) { P2PFileTransferReceiver(File(appContext.filesDir, "received_files")) }
     val fallbackRelayConfigStore = remember(appContext) { FallbackRelayConfigStore(appContext) }
     val savedFallbackRelayConfig = remember(appContext) { fallbackRelayConfigStore.read() }
