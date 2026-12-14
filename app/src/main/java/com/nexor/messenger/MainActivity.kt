@@ -1977,6 +1977,7 @@ private fun HomeScreen(
                         Text(mediaRecordingStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                     }
                     if (receivedFileToSave != null) {
+                        ReceivedMediaPreview(file = receivedFileToSave!!)
                         TextButton(onClick = { attachmentSaveLauncher.launch(receivedFileToSave!!.name) }) {
                             Text("Сохранить полученный файл: ${receivedFileToSave!!.name}")
                         }
