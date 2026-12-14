@@ -198,18 +198,18 @@ class P2PMessageSession(
                     .joinToString("") { "%02x".format(it) }
                 require(digest == envelope.sha256) { "Резервное сообщение не прошло проверку целостности." }
                 val encoded = String(frameBytes, Charsets.UTF_8)
-                val processed = when (val frame = MessageWireFrameCodec.decode(encoded)) {
+                val processedKind = when (val frame = MessageWireFrameCodec.decode(encoded)) {
                     is MessageWireFrame.Olm -> handleOlmMessage(frame.message)
                     else -> throw IllegalArgumentException("В резервной очереди найден неподдерживаемый тип кадра.")
                 }
                 when {
-                    processed.startsWith("chat:") -> {
-                        val messageId = processed.removePrefix("chat:")
+                    processedKind.startsWith("chat:") -> {
+                        val messageId = processedKind.removePrefix("chat:")
                         require(envelope.id == messageId && replayGuard.contains(conversationId, messageId)) {
                             "Полученное сообщение не совпадает с ID резервной записи."
                         }
                     }
-                    processed.startsWith("receipt:") -> {
+                    processedKind.startsWith("receipt:") -> {
                         require(envelope.id.startsWith("receipt_")) {
                             "ID резервной квитанции имеет неверный формат."
                         }
