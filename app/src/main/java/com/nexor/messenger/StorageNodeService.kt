@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,7 @@ import kotlinx.coroutines.launch
 /** User-started foreground service hosting this phone's local-network storage node. */
 class StorageNodeService : Service() {
     @Volatile private var nodeServer: StorageNodeServer? = null
+    @Volatile private var cpuWakeLock: PowerManager.WakeLock? = null
     private val runtime by lazy { StorageNodeRuntimeStore(applicationContext) }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var coordinatorJob: Job? = null
@@ -63,11 +65,13 @@ class StorageNodeService : Service() {
                     )
                     server.start()
                     nodeServer = server
-                    runtime.set(true, message = "Локальный узел запущен. Подключение к общему пулу проверяется…")
+                    acquireCpuWakeLock()
+                    runtime.set(true, message = "Локальный узел запущен. Экран можно выключить; узел продолжит работу, пока Android не ограничит службу.")
                     startCoordinatorHeartbeat(contribution, server)
                     getSystemService(NotificationManager::class.java)
-                        .notify(NOTIFICATION_ID, notification("Узел активен · порт " + StorageNodeServer.DEFAULT_PORT))
+                        .notify(NOTIFICATION_ID, notification("Узел активен · экран можно выключить · порт " + StorageNodeServer.DEFAULT_PORT))
                 } catch (error: Exception) {
+                    releaseCpuWakeLock()
                     runtime.set(false, message = "Не удалось запустить узел: " + (error.message ?: "ошибка"))
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -75,8 +79,29 @@ class StorageNodeService : Service() {
             }
         }
         // Keep the user-started foreground node eligible for system restart after process reclaim.
-        // This is best-effort: Android/OEM battery policies can still stop foreground services.
+        // The partial wake lock keeps CPU work possible while the display is off.
+        // Both mechanisms remain best-effort under Android/OEM power policies.
         return if (nodeServer != null) START_STICKY else START_NOT_STICKY
+    }
+
+    private fun acquireCpuWakeLock() {
+        if (cpuWakeLock?.isHeld == true) return
+        val powerManager = getSystemService(PowerManager::class.java)
+        cpuWakeLock = powerManager.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "Nexor:StorageNode"
+        ).apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+    }
+
+    private fun releaseCpuWakeLock() {
+        val lock = cpuWakeLock
+        cpuWakeLock = null
+        if (lock?.isHeld == true) {
+            runCatching { lock.release() }
+        }
     }
 
     private fun startCoordinatorHeartbeat(contribution: StorageContribution, server: StorageNodeServer) {
@@ -154,6 +179,7 @@ class StorageNodeService : Service() {
         taskJob?.cancel()
         nodeServer?.close()
         nodeServer = null
+        releaseCpuWakeLock()
         runtime.set(false, message = "Узел остановлен. Координатор отметит его офлайн после окончания срока сигнала.")
     }
 
@@ -161,6 +187,7 @@ class StorageNodeService : Service() {
         val wasRunning = runtime.read().running
         nodeServer?.close()
         nodeServer = null
+        releaseCpuWakeLock()
         if (wasRunning) runtime.set(false, message = "Служба узла остановлена системой.")
         coordinatorJob?.cancel()
         taskJob?.cancel()
