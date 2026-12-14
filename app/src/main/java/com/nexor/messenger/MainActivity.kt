@@ -749,6 +749,7 @@ private fun HomeScreen(
                                 Text("Онлайн: ${stats.onlineNodes} · Офлайн: ${stats.offlineNodes}")
                                 Text("Выделено: ${"%.2f".format(java.util.Locale.US, stats.totalQuotaBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ")
                                 Text("Занято: ${"%.2f".format(java.util.Locale.US, stats.usedBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ")
+                                Text("Зарезервировано под загрузку: ${"%.2f".format(java.util.Locale.US, stats.reservedBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ")
                             }
                             Text(storagePoolStatsStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                             Text("Модератор может добровольно выделить больше 1 ГиБ. Доступный предел рассчитывается по свободной памяти; Nexor оставляет минимум 1 ГиБ свободным телефону.")
@@ -884,6 +885,7 @@ private fun HomeScreen(
                                 Text("Онлайн: ${stats.onlineNodes} · Офлайн: ${stats.offlineNodes}")
                                 Text("Общая квота: ${"%.2f".format(java.util.Locale.US, stats.totalQuotaBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ")
                                 Text("Используется: ${"%.2f".format(java.util.Locale.US, stats.usedBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ")
+                                Text("Зарезервировано: ${"%.2f".format(java.util.Locale.US, stats.reservedBytes / (1024.0 * 1024.0 * 1024.0))} ГиБ")
                             }
                             Text(storagePoolStatsStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                             Text("Администратор может добровольно выбрать любой объём от 1 ГиБ в пределах свободного места. Приложение оставляет минимум 1 ГиБ свободным телефону.")
