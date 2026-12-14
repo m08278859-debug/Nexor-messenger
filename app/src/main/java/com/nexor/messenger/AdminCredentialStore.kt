@@ -23,7 +23,7 @@ class AdminCredentialStore(context: Context) {
         if (!isConfigured()) {
             val initialized = prefs.edit()
                 .putString(SALT_KEY, "1ZVgyYBSUFAl94p+sWTDpA==")
-                .putString(HASH_KEY, "EIqkJDS5MJh3f5khVwzQaTCSMYqka/wicMcRVCykiXo=")
+                .putString(HASH_KEY, "SBfj4Y87Ez2Aan8yVy2p8gYRGNeGXXjktuJT7A9fGX0=")
                 .commit()
             check(initialized) { "Не удалось включить пароль владельца по умолчанию." }
         }
