@@ -268,6 +268,7 @@ class WebRtcP2PTransport(
 
     private fun stopVideoCapture() {
         try { videoCapturer?.stopCapture() } catch (_: Exception) { }
+        try { videoSender?.setTrack(null, false) } catch (_: Exception) { }
         localVideoTrack?.let { track ->
             localRenderer?.let(track::removeSink)
             track.dispose()
