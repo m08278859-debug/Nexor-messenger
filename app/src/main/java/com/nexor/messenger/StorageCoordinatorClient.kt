@@ -8,6 +8,14 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 data class StorageCoordinatorRegistration(val nodeToken: String)
+data class StorageCoordinatorTask(
+    val taskId: String,
+    val objectId: String,
+    val chunkIndex: Int,
+    val operation: String,
+    val chunkId: String,
+    val dataBase64: String?
+)
 data class StorageCoordinatorStats(
     val totalNodes: Long,
     val onlineNodes: Long,
@@ -54,6 +62,46 @@ internal class StorageCoordinatorClient(config: FallbackRelayConfig) {
         )
         response.use {
             if (!it.isSuccessful) throw IllegalStateException("Координатор отклонил сигнал узла (HTTP ${it.code}).")
+        }
+    }
+
+    fun claimTask(nodeId: String, nodeToken: String): StorageCoordinatorTask? {
+        val response = execute(
+            Request.Builder().url("$root/v1/storage/nodes/tasks/claim")
+                .header("Authorization", "Node $nodeToken")
+                .post(JSONObject().put("nodeId", nodeId).toString().toRequestBody(JSON))
+                .build()
+        )
+        return response.use {
+            if (!it.isSuccessful) throw IllegalStateException("Не удалось получить задачу узла (HTTP ${it.code}).")
+            val task = JSONObject(it.body?.string().orEmpty()).optJSONObject("task") ?: return@use null
+            StorageCoordinatorTask(
+                taskId = task.getString("taskId"),
+                objectId = task.getString("objectId"),
+                chunkIndex = task.getInt("chunkIndex"),
+                operation = task.getString("operation"),
+                chunkId = task.getString("chunkId"),
+                dataBase64 = task.optString("dataBase64").takeIf { value -> value.isNotBlank() }
+            )
+        }
+    }
+
+    fun completeTask(nodeId: String, nodeToken: String, task: StorageCoordinatorTask, success: Boolean, bytes: ByteArray? = null) {
+        val body = JSONObject()
+            .put("nodeId", nodeId)
+            .put("success", success)
+        if (success && task.operation == "put") body.put("sha256", task.chunkId)
+        if (success && task.operation == "get" && bytes != null) {
+            body.put("dataBase64", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+        }
+        val response = execute(
+            Request.Builder().url("$root/v1/storage/nodes/tasks/${task.taskId}/complete")
+                .header("Authorization", "Node $nodeToken")
+                .post(body.toString().toRequestBody(JSON))
+                .build()
+        )
+        response.use {
+            if (!it.isSuccessful) throw IllegalStateException("Координатор не принял результат задачи (HTTP ${it.code}).")
         }
     }
 
