@@ -4,7 +4,7 @@
 
 - The owner panel keeps its existing separate local password gate.
 - A separate moderator password store uses its own salt, PBKDF2-HMAC-SHA256 hash and 210,000 iterations. The moderator password must differ from the configured owner password.
-- The owner panel can create the moderator password. The moderator panel has fewer local controls and can pause the contribution preference on the current device.
+- The owner panel can create or rotate the separate moderator password after owner-panel authentication. The moderator panel has fewer local controls and can pause the contribution preference on the current device.
 - A profile card lets the user voluntarily choose a storage amount in whole GiB, save a device-local contribution preference, view a locally generated node identifier, update the amount, or revoke the preference.
 - The chosen amount is checked against currently available app-private filesystem space. The app does not allocate or fill that space.
 
