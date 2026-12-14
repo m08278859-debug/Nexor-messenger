@@ -30,7 +30,7 @@ Requires Node 20+, PostgreSQL, a private B2 bucket, and TLS at the hosting edge:
 Never put B2 credentials or bearer tokens in Android source, Git, screenshots, or chat. The service must be served over HTTPS. A Dockerfile is included for deployment to a host with Node 20+, PostgreSQL connectivity, and outbound B2 access. The relay is not deployed by this repository change.
 
 ## Important integration/release gaps
-- Android now has an optional HTTPS client and encrypted settings for the relay. It queues an Olm frame only when direct WebRTC send rejects it, and polls the mailbox only while the direct data channel is unavailable. The initial Olm handshake still requires P2P.
+- Android now has an optional HTTPS client and encrypted settings for the relay. It queues an Olm frame when direct WebRTC send rejects it or after repeated unacknowledged attempts, and polls the community mailbox while the direct data channel is unavailable. The initial Olm handshake still requires P2P.
 - The relay and Android client now accept a future `scheduledAt` timestamp, but the chat UI and Android scheduler do not yet create scheduled messages or submit them to this endpoint. This is server-side scheduling support, not a finished user-facing scheduled-message feature.
 - The API acknowledgement is authorized by the recipient's bearer token and ciphertext hash; it is not yet a server-verified ECDSA/Tink signed DeliveryReceipt. Do not describe this as cryptographic receipt verification.
 - User tokens must be securely provisioned to devices; the current local-only profile flow does not register relay credentials.
@@ -58,7 +58,7 @@ Never put B2 credentials or bearer tokens in Android source, Git, screenshots, o
 - Android now stores the selected local contribution role and quota. Ordinary users are fixed at exactly 1 GiB. Admin/moderator panels can request a larger quota, but only up to the device's currently free space minus a 1 GiB safety reserve.
 - Quotas are ceilings, not preallocation: the app does not fill storage with random data. Real blocks consume space only when a future connected delivery flow places them on a node. Existing personal files are not scanned or shared.
 - Important: current admin/moderator passwords are device-local. They are not yet verified by a trusted server, so a coordinator must never accept client-supplied elevated-role claims as authority.
-- The planner is not yet connected to PostgreSQL node registration, Android heartbeat/task polling, transactional reservations, or message delivery. The local phone nodes still do not form a live shared network.
+- The planner is connected to PostgreSQL registration, transactional reservations, and the task-based ciphertext transfer API. The complete app flow still depends on a deployed HTTPS coordinator, provisioned account tokens, and tests across physical devices.
 
 
 ## Community phone storage transfer protocol
