@@ -12,10 +12,12 @@ P2P remains the normal delivery path. The relay is a separate, optional mailbox 
 
 ## API
 - `GET /health`
-- `POST /v1/envelopes` authenticated sender: `{ "id", "recipientId", "ciphertextBase64", "expiresAt" }`
+- `POST /v1/envelopes` authenticated sender: `{ "id", "recipientId", "ciphertextBase64", "expiresAt", "scheduledAt?" }`. Omit `scheduledAt` for immediate delivery; future timestamps keep the envelope hidden from the recipient mailbox until due.
 - `GET /v1/mailbox` authenticated recipient: returns up to 20 queued ciphertext envelopes.
 - `GET /v1/envelopes/{id}` authenticated recipient fetch.
 - `POST /v1/envelopes/{id}/ack` authenticated recipient: `{ "messageId", "persisted": true, "sha256" }`; the relay deletes the B2 object only after recipient authentication and matching content hash.
+- Scheduled envelopes are eligible for mailbox delivery only at `scheduledAt`; schedules must occur before the seven-day expiry.
+- After the receiving app has decrypted the envelope and durably saved the message locally, it acknowledges the matching ID and SHA-256. Only then does the relay remove the stored copy. Failed delivery or missing acknowledgement leaves the copy queued for retry until expiry.
 
 ## Server configuration
 Requires Node 20+, PostgreSQL, a private B2 bucket, and TLS at the hosting edge:
@@ -28,6 +30,7 @@ Never put B2 credentials or bearer tokens in Android source, Git, screenshots, o
 
 ## Important integration/release gaps
 - Android now has an optional HTTPS client and encrypted settings for the relay. It queues an Olm frame only when direct WebRTC send rejects it, and polls the mailbox only while the direct data channel is unavailable. The initial Olm handshake still requires P2P.
+- The relay and Android client now accept a future `scheduledAt` timestamp, but the chat UI and Android scheduler do not yet create scheduled messages or submit them to this endpoint. This is server-side scheduling support, not a finished user-facing scheduled-message feature.
 - The API acknowledgement is authorized by the recipient's bearer token and ciphertext hash; it is not yet a server-verified ECDSA/Tink signed DeliveryReceipt. Do not describe this as cryptographic receipt verification.
 - User tokens must be securely provisioned to devices; the current local-only profile flow does not register relay credentials.
 - No B2 bucket, PostgreSQL instance, relay host, or provider credentials have been provisioned.
