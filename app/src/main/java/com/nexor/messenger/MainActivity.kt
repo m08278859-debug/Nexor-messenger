@@ -224,7 +224,10 @@ private fun HomeScreen(
     val contributionStore = remember(appContext) { StorageContributionStore(appContext) }
     val savedContribution = remember(appContext) { contributionStore.read() }
     val nodeRuntimeStore = remember(appContext) { StorageNodeRuntimeStore(appContext) }
+    val nodeSecretStore = remember(appContext) { StorageNodeSecretStore(appContext) }
     val initialNodeRuntime = remember(appContext) { nodeRuntimeStore.read() }
+    var nodeKey by remember { mutableStateOf("") }
+    var nodeKeyVisible by remember { mutableStateOf(false) }
     var nodeRunning by remember { mutableStateOf(initialNodeRuntime.running) }
     var nodeEndpoint by remember { mutableStateOf(initialNodeRuntime.endpoint) }
     var nodeRuntimeMessage by remember { mutableStateOf(initialNodeRuntime.message) }
@@ -798,6 +801,9 @@ private fun HomeScreen(
                                     nodeRunning = runtime.running
                                     nodeEndpoint = runtime.endpoint
                                     nodeRuntimeMessage = runtime.message
+                                    if (runtime.running) {
+                                        nodeKey = withContext(Dispatchers.IO) { nodeSecretStore.getOrCreateToken() }
+                                    }
                                     contributionStatus = if (runtime.running) "Сервер Nexor создан и запущен на этом устройстве."
                                         else runtime.message.ifBlank { "Служба запускается. Проверь уведомление Nexor." }
                                 } catch (error: Exception) {
@@ -816,6 +822,22 @@ private fun HomeScreen(
                     Text("Сервер не запущен.", fontSize = 12.sp)
                 }
                 if (nodeRuntimeMessage.isNotBlank()) Text(nodeRuntimeMessage, fontSize = 11.sp)
+                OutlinedButton(
+                    onClick = {
+                        nodeKeyVisible = !nodeKeyVisible
+                        if (nodeKeyVisible && nodeKey.isBlank()) {
+                            coroutineScope.launch {
+                                nodeKey = withContext(Dispatchers.IO) { nodeSecretStore.getOrCreateToken() }
+                            }
+                        }
+                    },
+                    enabled = nodeRunning,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (nodeKeyVisible) "Скрыть ключ подключения" else "Показать ключ подключения") }
+                if (nodeKeyVisible && nodeKey.isNotBlank()) {
+                    SelectionContainer { Text(nodeKey, fontSize = 11.sp) }
+                    Text("Ключ даёт право хранить и удалять блоки на этом узле. Передавай его только доверенному устройству через сквозное шифрование.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                }
                 OutlinedButton(
                     onClick = {
                         StorageNodeService.stop(appContext)
