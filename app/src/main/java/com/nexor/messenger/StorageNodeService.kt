@@ -44,7 +44,7 @@ class StorageNodeService : Service() {
                     val server = StorageNodeServer(
                         applicationContext,
                         contribution.nodeId,
-                        contribution.gigabytes.toLong() * 1024L * 1024L * 1024L,
+                        (contribution.gigabytes * 1024.0 * 1024.0 * 1024.0).toLong(),
                         token
                     )
                     server.start()
