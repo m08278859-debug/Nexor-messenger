@@ -152,11 +152,21 @@ class P2PMessageSession(
             .put("createdAt", record.createdAtEpochMillis)
             .put("plaintext", record.plaintext)
             .toString()
-        val encrypted = olm.encryptMessage(sessionId, payload)
-        val encodedFrame = MessageWireFrameCodec.encodeOlm(encrypted)
+        // Encrypt once and persist the exact Olm frame before any network send.
+        // Re-encrypting on every retry advances the ratchet and can strand the
+        // receiver behind skipped message keys while the sender is offline.
+        val encodedFrame = record.encryptedFrameBase64 ?: run {
+            val encrypted = olm.encryptMessage(sessionId, payload)
+            MessageWireFrameCodec.encodeOlm(encrypted)
+        }
+        val prepared = if (record.encryptedFrameBase64 == null) {
+            record.copy(encryptedFrameBase64 = encodedFrame)
+        } else record
+        if (prepared !== record) historyStore.save(prepared)
+
         // WebRTC send() only means the local data channel accepted the bytes.
         // It is not a recipient delivery acknowledgement. Keep the encrypted
-        // outbox record pending and retry with bounded exponential backoff.
+        // outbox record pending and retry the same authenticated frame.
         val acceptedByP2P = transport.sendText(encodedFrame)
         val shouldUseFallback = !acceptedByP2P || (record.attemptCount >= FALLBACK_AFTER_ATTEMPTS && !record.fallbackQueued)
         val queued = if (shouldUseFallback) {
@@ -169,9 +179,9 @@ class P2PMessageSession(
         } else false
 
         val now = System.currentTimeMillis()
-        val attempt = record.attemptCount + 1
+        val attempt = prepared.attemptCount + 1
         historyStore.save(
-            record.copy(
+            prepared.copy(
                 deliveryState = if (acceptedByP2P || queued) MessageDeliveryState.SENT_TO_TRANSPORT else MessageDeliveryState.PENDING,
                 attemptCount = attempt,
                 nextAttemptAtEpochMillis = now + P2PRetryPolicy.delayMillis(attempt),
