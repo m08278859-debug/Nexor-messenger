@@ -6,8 +6,9 @@ P2P remains the normal delivery path. The relay is a separate, optional mailbox 
 - Backblaze B2 S3-compatible ciphertext adapter.
 - P2P-first fallback policy helper and unit tests.
 - HTTP API for sender enqueue, recipient mailbox fetch, and recipient acknowledgement.
-- PostgreSQL metadata, advisory-lock quota reservation, 10 GiB hard cap, seven-day TTL, and periodic expiry cleanup.
+- PostgreSQL metadata, advisory-lock quota reservation, 1.5 GiB (1536 MiB) shared hard cap, seven-day TTL, and periodic expiry cleanup.
 - Bearer-token authentication with token hashes held in process memory; token values are provided only through server environment configuration.
+- Password-protected server admin panel at /admin, using NEXOR_ADMIN_TOKEN (minimum 32 bytes). It reports provisioned users, queued messages, quota usage/free space, and can trigger expired-record cleanup.
 - Ciphertext SHA-256 integrity verification on retrieval.
 
 ## API
@@ -20,9 +21,10 @@ P2P remains the normal delivery path. The relay is a separate, optional mailbox 
 ## Server configuration
 Requires Node 20+, PostgreSQL, a private B2 bucket, and TLS at the hosting edge:
 - `DATABASE_URL`
+- `NEXOR_ADMIN_TOKEN`: random secret of at least 32 bytes; keep only in hosting environment variables.
 - `NEXOR_RELAY_USERS_JSON`: JSON object mapping provisioned Nexor user IDs to individual random bearer tokens (minimum 32 bytes). Do not commit this value.
 - `B2_S3_ENDPOINT`, `B2_REGION`, `B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET`
-- Optional `NEXOR_RELAY_MAX_BYTES` (cannot exceed 10 GiB), `PORT`, `HOST`, `PGSSLMODE`.
+- Optional `NEXOR_RELAY_MAX_BYTES` (cannot exceed 1.5 GiB), `PORT`, `HOST`, `PGSSLMODE`.
 
 Never put B2 credentials or bearer tokens in Android source, Git, screenshots, or chat. The service must be served over HTTPS. A Dockerfile is included for deployment to a host with Node 20+, PostgreSQL connectivity, and outbound B2 access. The relay is not deployed by this repository change.
 
