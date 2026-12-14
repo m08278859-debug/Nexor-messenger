@@ -34,8 +34,8 @@ class ModeratorCredentialStore(context: Context) {
                 .commit()) { "Не удалось сохранить пароль модератора." }
             unlocked = true
         } finally {
-            password.fill('\\u0000')
-            confirmation.fill('\\u0000')
+            password.fill('\u0000')
+            confirmation.fill('\u0000')
         }
     }
 
@@ -53,7 +53,7 @@ class ModeratorCredentialStore(context: Context) {
             unlocked = true
             return true
         } finally {
-            password.fill('\\u0000')
+            password.fill('\u0000')
         }
     }
 
