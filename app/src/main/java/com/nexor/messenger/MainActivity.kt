@@ -521,6 +521,145 @@ private fun HomeScreen(
         }
         if (selectedTab == 2) {
         Button(onClick = { adminDialog = true; adminPassword = ""; adminConfirmPassword = ""; adminError = "" }, modifier = Modifier.fillMaxWidth()) { Text("Панель администратора") }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = { moderatorDialog = true; moderatorPassword = ""; moderatorError = "" },
+            enabled = moderatorConfigured,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Панель модератора") }
+        if (moderatorSetupDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    moderatorSetupDialog = false
+                    moderatorPassword = ""
+                    moderatorConfirmPassword = ""
+                },
+                title = { Text("Создать пароль модератора") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Этот пароль отдельный от пароля администратора. Минимум 12 символов. Пароль проверяется локально на этом устройстве.")
+                        OutlinedTextField(
+                            value = moderatorPassword,
+                            onValueChange = { moderatorPassword = it.take(256) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Пароль модератора") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = moderatorConfirmPassword,
+                            onValueChange = { moderatorConfirmPassword = it.take(256) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Повтори пароль") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true
+                        )
+                        if (moderatorError.isNotBlank()) Text(moderatorError, color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val candidate = moderatorPassword.toCharArray()
+                            val confirmation = moderatorConfirmPassword.toCharArray()
+                            moderatorPassword = ""
+                            moderatorConfirmPassword = ""
+                            coroutineScope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { moderatorStore.setup(candidate, confirmation) }
+                                    moderatorConfigured = true
+                                    moderatorUnlocked = true
+                                    moderatorSetupDialog = false
+                                    moderatorError = ""
+                                } catch (error: Exception) {
+                                    moderatorError = error.message ?: "Не удалось создать пароль модератора."
+                                } finally {
+                                    candidate.fill('\\u0000')
+                                    confirmation.fill('\\u0000')
+                                }
+                            }
+                        },
+                        enabled = moderatorPassword.length >= 12 && moderatorPassword == moderatorConfirmPassword
+                    ) { Text("Создать") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { moderatorSetupDialog = false; moderatorPassword = ""; moderatorConfirmPassword = "" }) { Text("Отмена") }
+                }
+            )
+        }
+        if (moderatorDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    moderatorDialog = false
+                    moderatorPassword = ""
+                    if (moderatorUnlocked) moderatorStore.clearSession()
+                    moderatorUnlocked = false
+                },
+                title = { Text(if (moderatorUnlocked) "Панель модератора" else "Вход модератора") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (moderatorUnlocked) {
+                            Text("Ограниченные права модератора. Нет доступа к настройкам владельца и управлению паролями.")
+                            Text("Состояние пожертвования: " + if (contributionEnabled) "$contributionGb ГБ заявлено" else "выключено")
+                            Text("Сетевой узел: не активен — служба хранения ещё не развёрнута.")
+                            OutlinedButton(
+                                onClick = {
+                                    coroutineScope.launch {
+                                        try {
+                                            val state = withContext(Dispatchers.IO) { contributionStore.disable() }
+                                            contributionEnabled = state.enabled
+                                            contributionStatus = "Пожертвование отключено на этом устройстве."
+                                        } catch (error: Exception) {
+                                            moderatorError = error.message ?: "Не удалось отключить пожертвование."
+                                        }
+                                    }
+                                },
+                                enabled = contributionEnabled,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Приостановить пожертвование этого устройства") }
+                        } else {
+                            Text("Введи отдельный пароль модератора. Если пароля ещё нет, попроси администратора создать его.")
+                            OutlinedTextField(
+                                value = moderatorPassword,
+                                onValueChange = { moderatorPassword = it.take(256) },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Пароль модератора") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true
+                            )
+                        }
+                        if (moderatorError.isNotBlank()) Text(moderatorError, color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                confirmButton = {
+                    if (moderatorUnlocked) {
+                        TextButton(onClick = { moderatorStore.clearSession(); moderatorUnlocked = false; moderatorDialog = false }) { Text("Закрыть") }
+                    } else {
+                        TextButton(
+                            onClick = {
+                                val candidate = moderatorPassword.toCharArray()
+                                moderatorPassword = ""
+                                coroutineScope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) { moderatorStore.login(candidate) }
+                                        moderatorUnlocked = true
+                                        moderatorError = ""
+                                    } catch (error: Exception) {
+                                        moderatorError = error.message ?: "Не удалось войти."
+                                    } finally {
+                                        candidate.fill('\\u0000')
+                                    }
+                                }
+                            },
+                            enabled = moderatorPassword.length >= 12
+                        ) { Text("Войти") }
+                    }
+                },
+                dismissButton = {
+                    if (!moderatorUnlocked) TextButton(onClick = { moderatorDialog = false; moderatorPassword = "" }) { Text("Отмена") }
+                }
+            )
+        }
         if (adminDialog) {
             AlertDialog(
                 onDismissRequest = {
@@ -544,6 +683,25 @@ private fun HomeScreen(
                                 Spacer(Modifier.height(8.dp))
                                 OutlinedTextField(value = adminConfirmPassword, onValueChange = { adminConfirmPassword = it.take(256) }, modifier = Modifier.fillMaxWidth(), label = { Text("Повтори пароль") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
                             }
+                        }
+                        if (adminUnlocked) {
+                            Spacer(Modifier.height(12.dp))
+                            Text("Управление доступом", fontWeight = FontWeight.SemiBold)
+                            Text(if (moderatorConfigured) "Отдельный пароль модератора уже настроен." else "Создай отдельный пароль модератора. Он не совпадает с паролем администратора.")
+                            OutlinedButton(
+                                onClick = {
+                                    moderatorPassword = ""
+                                    moderatorConfirmPassword = ""
+                                    moderatorError = ""
+                                    moderatorSetupDialog = true
+                                },
+                                enabled = !moderatorConfigured,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (moderatorConfigured) "Пароль модератора настроен" else "Создать пароль модератора") }
+                            Spacer(Modifier.height(8.dp))
+                            Text("Состояние памяти: " + if (contributionEnabled) "$contributionGb ГБ заявлено, узел пока не подключён" else "пожертвований с этого устройства нет")
+                            Text("ID узла: " + contributionNodeId.ifBlank { "ещё не создан" }, fontSize = 11.sp)
+                            Text("Администратор управляет только настройками этого устройства. Для глобального управления аккаунтами нужен развёрнутый сервер авторизации.")
                         }
                         if (adminError.isNotBlank()) Text(adminError, color = MaterialTheme.colorScheme.error)
                     }
@@ -578,6 +736,61 @@ private fun HomeScreen(
                 },
                 dismissButton = { if (!adminUnlocked) TextButton(onClick = { adminDialog = false; adminPassword = ""; adminConfirmPassword = "" }) { Text("Отмена") } }
             )
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Пожертвовать память Nexor", fontWeight = FontWeight.SemiBold)
+                Text("Выбери объём свободного места, который ты готов предоставить мессенджеру. Это добровольно; участие можно отключить.")
+                OutlinedTextField(
+                    value = contributionGb,
+                    onValueChange = { contributionGb = it.filter(Char::isDigit).take(4) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Объём, ГБ") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+                Text("Свободно сейчас: примерно ${contributionStore.availableGiB()} ГБ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Button(
+                    onClick = {
+                        val amount = contributionGb.toIntOrNull()
+                        if (amount == null || amount <= 0) {
+                            contributionStatus = "Укажи положительное количество гигабайтов."
+                        } else {
+                            coroutineScope.launch {
+                                try {
+                                    val state = withContext(Dispatchers.IO) { contributionStore.enable(amount) }
+                                    contributionEnabled = state.enabled
+                                    contributionGb = state.gigabytes.toString()
+                                    contributionNodeId = state.nodeId.orEmpty()
+                                    contributionStatus = "Заявка на ${state.gigabytes} ГБ сохранена. Отдельный узел зарегистрирован локально, но ещё не подключён к сети."
+                                } catch (error: Exception) {
+                                    contributionStatus = error.message ?: "Не удалось сохранить пожертвование."
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (contributionEnabled) "Обновить объём" else "Подтвердить пожертвование") }
+                OutlinedButton(
+                    onClick = {
+                        coroutineScope.launch {
+                            try {
+                                val state = withContext(Dispatchers.IO) { contributionStore.disable() }
+                                contributionEnabled = state.enabled
+                                contributionStatus = "Пожертвование отключено. Файлы пользователя не затрагиваются."
+                            } catch (error: Exception) {
+                                contributionStatus = error.message ?: "Не удалось отключить пожертвование."
+                            }
+                        }
+                    },
+                    enabled = contributionEnabled,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Отозвать пожертвование") }
+                Text(contributionStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                if (contributionNodeId.isNotBlank()) Text("ID узла: $contributionNodeId", fontSize = 10.sp)
+                Text("Важно: сейчас сохраняется только твоё согласие и выбранный объём. Реальное хранение на телефонах, сетевое распределение и автоматический запуск узлов ещё не реализованы. Пока приложение не занимает выбранное место и не передаёт файлы.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+            }
         }
         Spacer(Modifier.height(20.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
