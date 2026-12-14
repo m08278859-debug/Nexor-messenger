@@ -22,5 +22,5 @@ test("enforces the configured per-envelope ceiling", () => {
 test("expiry helper and capacity constants are explicit", () => {
   assert.equal(isExpired(Date.now() - 1), true);
   assert.equal(DEFAULT_TTL_SECONDS, 7 * 24 * 60 * 60);
-  assert.equal(FREE_TIER_STORAGE_BYTES, 10 * 1024 * 1024 * 1024);
+  assert.equal(FREE_TIER_STORAGE_BYTES, 1536 * 1024 * 1024);
 });
