@@ -32,6 +32,7 @@ class P2PMessageSession(
         fun onMessageReceived(message: ReceivedMessage)
         fun onMessageRejected(reason: String)
         fun onDeliveryConfirmed(messageId: String) {}
+        fun onFileTransferPayload(frame: String) {}
     }
 
     private val activeFallbackRelayClient = if (strictServerless) null else fallbackRelayClient
@@ -99,6 +100,15 @@ class P2PMessageSession(
         )
         historyStore.save(record)
         return transmit(record)
+    }
+
+    @Synchronized
+    fun sendFileTransferFrame(frame: String): Boolean {
+        require(frame.isNotBlank()) { "Пустой кадр передачи файла." }
+        val sessionId = olmSessionId ?: return false
+        val payload = JSONObject().put("kind", "file_transfer").put("frame", frame).toString()
+        val encrypted = olm.encryptMessage(sessionId, payload)
+        return transport.sendText(MessageWireFrameCodec.encodeOlm(encrypted))
     }
 
     @Synchronized
@@ -312,6 +322,12 @@ class P2PMessageSession(
                 sendReceipt(messageId)
                 listener.onMessageReceived(received)
                 "chat:$messageId"
+            }
+            "file_transfer" -> {
+                val frame = payload.getString("frame")
+                require(frame.isNotBlank() && frame.length <= 160 * 1024)
+                listener.onFileTransferPayload(frame)
+                "file_transfer"
             }
             "receipt" -> {
                 val receipt = DeliveryReceipt(
