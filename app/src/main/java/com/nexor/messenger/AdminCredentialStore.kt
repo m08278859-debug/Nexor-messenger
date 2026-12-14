@@ -26,6 +26,14 @@ class AdminCredentialStore(context: Context) {
                 .putString(HASH_KEY, "SBfj4Y87Ez2Aan8yVy2p8gYRGNeGXXjktuJT7A9fGX0=")
                 .commit()
             check(initialized) { "Не удалось включить пароль владельца по умолчанию." }
+        } else if (prefs.getString(HASH_KEY, null) == PREVIOUS_BOOTSTRAP_HASH) {
+            // Migrate only the previous app-shipped bootstrap verifier.
+            // A password chosen by the owner is never overwritten.
+            val migrated = prefs.edit()
+                .putString(SALT_KEY, "1ZVgyYBSUFAl94p+sWTDpA==")
+                .putString(HASH_KEY, "SBfj4Y87Ez2Aan8yVy2p8gYRGNeGXXjktuJT7A9fGX0=")
+                .commit()
+            check(migrated) { "Не удалось обновить пароль владельца по умолчанию." }
         }
     }
 
@@ -135,6 +143,7 @@ class AdminCredentialStore(context: Context) {
         const val PREFS = "nexor_local_owner_gate"
         const val SALT_KEY = "owner_password_salt_v1"
         const val HASH_KEY = "owner_password_hash_v1"
+        const val PREVIOUS_BOOTSTRAP_HASH = "EIqkJDS5MJh3f5khVwzQaTCSMYqka/wicMcRVCykiXo="
         const val FAILED_ATTEMPTS_KEY = "owner_failed_attempts_v1"
         const val LOCKED_UNTIL_KEY = "owner_locked_until_v1"
         const val LOCKOUT_COUNT_KEY = "owner_lockout_count_v1"
