@@ -125,7 +125,7 @@ class WebRtcP2PTransport(
         val channel = dataChannel ?: return false
         if (channel.state() != DataChannel.State.OPEN) return false
         val bytes = encryptedEnvelopeJson.toByteArray(StandardCharsets.UTF_8)
-        if (bytes.size > MAX_MESSAGE_BYTES) return false
+        if (bytes.size > MAX_MESSAGE_BYTES || channel.bufferedAmount() > MAX_BUFFERED_AMOUNT) return false
         return channel.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), false))
     }
 
@@ -216,6 +216,7 @@ class WebRtcP2PTransport(
 
     companion object {
         private const val MAX_MESSAGE_BYTES = 256 * 1024
+        private const val MAX_BUFFERED_AMOUNT = 512L * 1024L
         @Volatile private var factoryInstance: PeerConnectionFactory? = null
 
         private fun sharedFactory(context: Context): PeerConnectionFactory =
