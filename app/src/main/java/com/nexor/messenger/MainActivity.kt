@@ -223,6 +223,12 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
     var fallbackRelayBaseUrl by remember { mutableStateOf(savedFallbackRelayConfig?.baseUrl.orEmpty()) }
     var fallbackRelayToken by remember { mutableStateOf(savedFallbackRelayConfig?.bearerToken.orEmpty()) }
     var fallbackRelayStatus by remember { mutableStateOf(if (savedFallbackRelayConfig != null) "Настройки сохранены в зашифрованном виде на этом устройстве." else "Резервная доставка не настроена.") }
+    val turnConfigStore = remember(appContext) { TurnServerConfigStore(appContext) }
+    val savedTurnConfig = remember(appContext) { turnConfigStore.read() }
+    var turnUrl by remember { mutableStateOf(savedTurnConfig?.url.orEmpty()) }
+    var turnUsername by remember { mutableStateOf(savedTurnConfig?.username.orEmpty()) }
+    var turnCredential by remember { mutableStateOf(savedTurnConfig?.credential.orEmpty()) }
+    var turnStatus by remember { mutableStateOf(if (savedTurnConfig != null) "TURN-настройки сохранены на устройстве." else "TURN не настроен: пока используются STUN и прямой ICE.") }
     val dhtDiscovery = remember(appContext) { DhtPeerDiscovery(appContext) }
     var dhtStatus by remember { mutableStateOf("Запуск DHT-узла…") }
     var dhtSearchStatus by remember { mutableStateOf("") }
@@ -923,7 +929,8 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                                             },
                                             fallbackRelayClient = FallbackRelayConfigStore(appContext).read()?.let {
                                                 FallbackRelayClient(it.baseUrl, it.bearerToken)
-                                            }
+                                            },
+                                            turnServerConfig = TurnServerConfigStore(appContext).read()
                                         )
                                     }
                                     p2pSession?.close()
@@ -1154,6 +1161,64 @@ private fun HomeScreen(nickname: String, userId: String, adminStore: AdminCreden
                 }
                 Spacer(Modifier.height(6.dp))
                 Text("Проверка эвристическая: возможны пропуски и ложные срабатывания. Это не антивирус и не отправка сообщения.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("TURN-сервер для сложных сетей", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text("TURN помогает передавать WebRTC-трафик через сервер, если прямое соединение блокируется NAT или мобильной сетью. Здесь задаются данные уже размещённого TURN-сервера; сам сервер приложение не создаёт.")
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = turnUrl,
+                    onValueChange = { turnUrl = it.take(512) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("TURN URL (например turn:host:3478 или turns:host:5349)") },
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = turnUsername,
+                    onValueChange = { turnUsername = it.take(256) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Имя пользователя TURN") },
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = turnCredential,
+                    onValueChange = { turnCredential = it.take(512) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Временный пароль / credential TURN") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        try {
+                            if (turnUrl.isBlank()) {
+                                turnConfigStore.clear()
+                                turnUsername = ""
+                                turnCredential = ""
+                                turnStatus = "TURN отключён. Используются только STUN и прямой ICE."
+                            } else {
+                                turnConfigStore.save(TurnServerConfig(turnUrl.trim(), turnUsername.trim(), turnCredential))
+                                turnStatus = "TURN сохранён зашифрованно. Переподключись к контакту для применения."
+                            }
+                            p2pSession?.close()
+                            p2pSession = null
+                            p2pStatus = "Переподключись для применения ICE-настроек."
+                        } catch (error: Exception) {
+                            turnStatus = error.message ?: "Не удалось сохранить TURN-настройки."
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Сохранить TURN-настройки") }
+                Text(turnStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                Spacer(Modifier.height(4.dp))
+                Text("Не вставляй сюда пароль администратора. Используй только отдельные временные TURN-учётные данные. Без размещённого TURN-сервера это поле само по себе соединение не улучшит.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
             }
         }
         Spacer(Modifier.height(16.dp))
