@@ -241,8 +241,21 @@ class StorageNodeService : Service() {
         private const val ACTION_STOP = "com.nexor.messenger.storage.STOP"
 
         fun start(context: Context) {
-            val intent = Intent(context, StorageNodeService::class.java).setAction(ACTION_START)
-            ContextCompat.startForegroundService(context, intent)
+            val appContext = context.applicationContext
+            val intent = Intent(appContext, StorageNodeService::class.java).setAction(ACTION_START)
+            try {
+                ContextCompat.startForegroundService(appContext, intent)
+            } catch (_: Exception) {
+                // Android 12+ and some OEM builds may reject a foreground-service
+                // start when the app is not in an allowed launch state. This is
+                // an optional feature: report the pause instead of crashing chat.
+                runCatching {
+                    StorageNodeRuntimeStore(appContext).set(
+                        false,
+                        message = "Android или прошивка устройства ограничила запуск фонового узла. Переписка остаётся доступна; открой приложение и попробуй запустить узел вручную."
+                    )
+                }
+            }
         }
 
         fun stop(context: Context) {
