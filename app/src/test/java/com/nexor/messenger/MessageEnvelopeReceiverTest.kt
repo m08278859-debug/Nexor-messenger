@@ -20,7 +20,7 @@ class MessageEnvelopeReceiverTest {
         val recipient = MessageCryptoIdentity.generate()
         val envelope = SignedEncryptedMessage.create(
             "message-123", "sender-id", "recipient-id", "conversation-123",
-            1_800_000_000_000L, "Привет!", recipient.exportPublicKey(), senderSigning
+            System.currentTimeMillis(), "Привет!", recipient.exportPublicKey(), senderSigning
         )
         val receiver = MessageEnvelopeReceiver(MemoryReplayGuard())
         val encoded = SignedEncryptedMessageCodec.encode(envelope)
@@ -45,7 +45,7 @@ class MessageEnvelopeReceiverTest {
         val guard = MemoryReplayGuard()
         val envelope = SignedEncryptedMessage.create(
             "message-persist", "sender-id", "recipient-id", "conversation-persist",
-            1_800_000_000_010L, "Сохрани меня", recipient.exportPublicKey(), senderSigning
+            System.currentTimeMillis(), "Сохрани меня", recipient.exportPublicKey(), senderSigning
         )
         val receiver = MessageEnvelopeReceiver(guard)
         val encoded = SignedEncryptedMessageCodec.encode(envelope)
@@ -73,7 +73,7 @@ class MessageEnvelopeReceiverTest {
         val recipient = MessageCryptoIdentity.generate()
         val envelope = SignedEncryptedMessage.create(
             "message-456", "sender-id", "recipient-id", "conversation-456",
-            1_800_000_000_001L, "Не должно открыться", recipient.exportPublicKey(), sender
+            System.currentTimeMillis(), "Не должно открыться", recipient.exportPublicKey(), sender
         )
         val receiver = MessageEnvelopeReceiver(MemoryReplayGuard())
 
