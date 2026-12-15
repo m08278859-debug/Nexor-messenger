@@ -184,7 +184,7 @@ internal class StorageCoordinatorClient(config: FallbackRelayConfig) {
         )
         return response.use {
             if (!it.isSuccessful) throw IllegalStateException("Нет доступа к мониторингу сервера (HTTP ${it.code}).")
-            val json = JSONObject(it.body?.string().orEmpty())
+            val json = JSONObject(readBodyLimited(it, 64 * 1024))
             val process = json.getJSONObject("process")
             val host = json.getJSONObject("host")
             val database = json.getJSONObject("database")
