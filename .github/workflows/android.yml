@@ -2,7 +2,7 @@ name: Android build
 
 on:
   push:
-    branches: [ "main", "feature/e2ee-message-core", "feature/nexter-ui-refresh", "feature/nexter-mesh-discovery", "feature/vodozemac-e2ee-core", "feature/p2p-first-fallback-storage", "feature/strict-serverless-p2p", "feature/p2p-file-transfer-500mb", "feature/audio-calls-optional-phone", "feature/admin-moderator-storage-contributions", "feature/phone-storage-node-server" ]
+    branches: [ "main", "feature/e2ee-message-core", "feature/nexter-ui-refresh", "feature/nexter-mesh-discovery", "feature/vodozemac-e2ee-core", "feature/p2p-first-fallback-storage", "feature/strict-serverless-p2p", "feature/p2p-file-transfer-500mb", "feature/audio-calls-optional-phone", "feature/admin-moderator-storage-contributions", "feature/phone-storage-node-server", "compliance/security-audit-readiness" ]
   pull_request:
     branches: [ "main", "feature/p2p-first-fallback-storage", "feature/strict-serverless-p2p", "feature/p2p-file-transfer-500mb", "feature/audio-calls-optional-phone", "feature/phone-storage-node-server", "feature/admin-moderator-storage-contributions" ]
   workflow_dispatch:
@@ -41,11 +41,13 @@ jobs:
         run: gradle lintDebug
       - name: Run unit tests
         run: gradle testDebugUnitTest
-      - name: Build debug APK
-        run: gradle assembleDebug
-      - name: Upload debug APK
+      - name: Build debug and release APKs
+        run: gradle assembleDebug assembleRelease
+      - name: Upload debug and release APKs
         uses: actions/upload-artifact@v4
         with:
-          name: nexor-messenger-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: nexor-messenger-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
