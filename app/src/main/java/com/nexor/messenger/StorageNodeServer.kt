@@ -39,8 +39,8 @@ internal class StorageNodeServer(
     @Volatile private var closed = false
 
     fun start() {
-        require(nodeId.isNotBlank() && quotaBytes > 0)
-        require(bearerToken.length >= 40)
+        require(SecurityInputPolicy.isSafeIdentifier(nodeId) && quotaBytes > 0)
+        require(bearerToken.matches(Regex("[A-Za-z0-9_-]{43}")))
         directory.mkdirs()
         server.reuseAddress = true
         server.bind(InetSocketAddress("0.0.0.0", port), 16)
