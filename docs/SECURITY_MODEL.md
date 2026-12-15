@@ -38,3 +38,12 @@ This document distinguishes implemented prototype protections from unfinished wo
 ## Safe product claims
 
 Do not call Nexor anonymous, production-grade, or independently audited. Do not tell users their conversations are absolutely safe. Describe only the implemented cryptographic flow and its limitations. The current build is for controlled testing, not sensitive private conversations.
+
+
+## Encrypted history integrity handling
+
+- Conversation reads now have an explicit integrity-reporting API. Records that fail AES-GCM authentication, parsing, or filename-to-message-ID validation are counted and identified only by their hashed storage IDs.
+- The integrity-aware read leaves damaged files untouched so a future recovery/export workflow can inspect them; it does not silently delete or overwrite them.
+- The compatibility read API fails closed with MessageHistoryIntegrityException instead of silently presenting a partial history as complete.
+- This detects local history corruption or Keystore/key mismatch; it does not recover unreadable plaintext. Users should not uninstall or clear app data while an integrity warning is unresolved.
+- Automated JVM tests cover clean-read behavior and fail-closed reporting. Android device/Keystore invalidation tests remain outstanding.
