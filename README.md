@@ -7,7 +7,7 @@ Android-first peer-to-peer messenger prototype. Current Android app version: **0
 - Native Android app using Kotlin and Jetpack Compose.
 - Local nickname profile and random Nexor ID; optional international phone number can be skipped. If entered, it is stored only inside the encrypted local profile; phone-number discovery, verification, and calling are not implemented yet. No email or Google login.
 - Local profile, trusted contact records, and message history encrypted at rest with Android Keystore-backed AES-GCM keys.
-- Olm session-based message encryption through the Rust vodozemac JNI bridge, with a separate ECDSA P-256 sender-signing identity; this implementation still needs real two-device testing and an independent security audit.
+- Experimental Rust/vodozemac Olm integration and JNI bridge are present, but are **not yet wired into the active chat message path**; the active path must not be described as Olm/Double-Ratchet E2EE until integration and verification are complete.
 - Signed message envelopes binding sender, recipient, conversation, timestamp, message ID, and ciphertext.
 - Legacy Nexter ID directory and registration code remain in the repository, but the strict serverless chat flow does not start or query that directory. Contacts exchange public identity bundles directly and compare the complete SHA-256 fingerprint out-of-band.
 - Manual contact public-key import, full SHA-256 fingerprint comparison, explicit confirmation for key changes, and a local list of verified contacts.
