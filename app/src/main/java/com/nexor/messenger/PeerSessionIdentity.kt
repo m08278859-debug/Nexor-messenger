@@ -9,7 +9,12 @@ import java.security.MessageDigest
  * device identity. One-time prekeys are intentionally excluded because they rotate.
  */
 object PeerSessionIdentity {
-    fun fingerprint(nexorId: String, curve25519IdentityKey: String, ed25519SigningKey: String): String {
+    fun fingerprint(
+        nexorId: String,
+        curve25519IdentityKey: String,
+        ed25519SigningKey: String,
+        messageSigningPublicKeyJson: String
+    ): String {
         require(SecurityInputPolicy.isSafeIdentifier(nexorId)) { "Invalid peer ID" }
         require(curve25519IdentityKey.isNotBlank() && curve25519IdentityKey.length <= 256) {
             "Invalid Curve25519 identity key"
@@ -17,9 +22,13 @@ object PeerSessionIdentity {
         require(ed25519SigningKey.isNotBlank() && ed25519SigningKey.length <= 256) {
             "Invalid Ed25519 signing key"
         }
+        require(messageSigningPublicKeyJson.isNotBlank() &&
+            messageSigningPublicKeyJson.toByteArray(Charsets.UTF_8).size <= 16_384) {
+            "Invalid message-signing public key"
+        }
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use { out ->
-            listOf(nexorId, curve25519IdentityKey, ed25519SigningKey).forEach { value ->
+            listOf(nexorId, curve25519IdentityKey, ed25519SigningKey, messageSigningPublicKeyJson).forEach { value ->
                 val field = value.toByteArray(Charsets.UTF_8)
                 out.writeInt(field.size)
                 out.write(field)
