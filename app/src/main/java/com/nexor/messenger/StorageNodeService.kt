@@ -126,7 +126,7 @@ class StorageNodeService : Service() {
                                     val resultBytes = when (task.operation) {
                                         "put" -> {
                                             val encoded = task.dataBase64 ?: throw IllegalStateException("Нет данных блока.")
-                                            val bytes = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+                                            val bytes = StorageNodeTaskPayloadDecoder.decodeChunk(encoded)
                                             server.storeChunk(task.chunkId, bytes)
                                             null
                                         }
