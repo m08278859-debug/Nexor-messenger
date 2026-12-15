@@ -35,3 +35,9 @@ Status: **experimental P2P encrypted messaging prototype; not production-ready a
 ## Security and product claims
 
 Do not claim anonymity, production-grade security, or independently audited E2EE. The current P2P chat path provides Olm session encryption/authentication after manual trust establishment, but network metadata may still be visible to signaling infrastructure and the direct peer. Device compromise, screenshots, notification previews, and plaintext displayed on-screen are outside the protection of transport encryption.
+
+## Ratchet-state persistence
+
+- The Kotlin vodozemac facade persists the updated encrypted session pickle after every successful outbound encryption and inbound decryption. This is required because each Olm operation advances the ratchet; the updated state is saved before the encrypted frame is returned to the transport or plaintext is returned to the chat layer.
+- The first outbound handshake persists its initial session pickle and exact first frame before attempting transport. The inbound first-message path persists the updated account pickle and initial session state.
+- This is code-path documentation, not proof of crash-consistency on every Android filesystem or successful interoperability between two physical devices. Those still require device-level testing.
