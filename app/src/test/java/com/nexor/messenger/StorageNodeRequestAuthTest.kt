@@ -54,6 +54,30 @@ class StorageNodeRequestAuthTest {
     }
 
     @Test
+    fun rejectsExtremeAndMalformedTimestampsWithoutOverflow() {
+        assertFalse(StorageNodeRequestAuth.isTimestampWithinSkew(Long.MIN_VALUE.toString(), System.currentTimeMillis()))
+        assertFalse(StorageNodeRequestAuth.isTimestampWithinSkew(Long.MAX_VALUE.toString(), System.currentTimeMillis()))
+        assertFalse(StorageNodeRequestAuth.isTimestampWithinSkew("-123456789012", System.currentTimeMillis()))
+        assertFalse(StorageNodeRequestAuth.isTimestampWithinSkew("not-a-time", System.currentTimeMillis()))
+        assertTrue(StorageNodeRequestAuth.isTimestampWithinSkew(System.currentTimeMillis().toString(), System.currentTimeMillis()))
+    }
+
+    @Test
+    fun rejectsMalformedSignatureAndNonCanonicalNonce() {
+        val headers = StorageNodeRequestAuth.create(secret, "GET", "/v1/node")
+        assertFalse(
+            StorageNodeRequestAuth.verify(
+                secret, headers.timestamp, headers.nonce, "GET", "/v1/node", ByteArray(0), "!"
+            )
+        )
+        assertFalse(
+            StorageNodeRequestAuth.verify(
+                secret, headers.timestamp, headers.nonce + "=", "GET", "/v1/node", ByteArray(0), headers.signature
+            )
+        )
+    }
+
+    @Test
     fun rejectsMalformedNonce() {
         val headers = StorageNodeRequestAuth.create(secret, "GET", "/v1/node")
         assertFalse(
