@@ -1,8 +1,10 @@
 //! Nexor's experimental Olm/Double Ratchet core.
 //!
-//! This crate is deliberately isolated from the Android runtime until the JNI
-//! bridge, encrypted persistence, and two-device interoperability tests are complete.
-//! Never pass plaintext or pickle keys to a signaling or discovery service.
+//! This crate is called by the Android app through its JNI bridge. Account and
+//! session pickles are encrypted with a per-install pickle key protected by
+//! Android Keystore. Two-independent-device interoperability and external
+//! security review remain outstanding. Never pass plaintext or pickle keys to
+//! signaling or discovery services.
 
 use serde::{Deserialize, Serialize};
 use vodozemac::olm::{
