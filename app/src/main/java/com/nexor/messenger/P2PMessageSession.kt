@@ -40,10 +40,26 @@ class P2PMessageSession(
     private val remoteOlmBundle = JSONObject(remoteOlmPublicBundleJson)
     private val remoteCurve25519IdentityKey =
         remoteOlmBundle.getString("curve25519_identity_key")
+    private val remoteEd25519SigningKey =
+        remoteOlmBundle.getString("ed25519_signing_key")
+    private val peerIdentityFingerprint = PeerSessionIdentity.fingerprint(
+        remoteUserId, remoteCurve25519IdentityKey, remoteEd25519SigningKey
+    )
     private val restoredHandshake = sessionStore.loadPendingHandshake(conversationId)
     @Volatile private var olmSessionId: String? =
         restoredHandshake?.sessionId ?: sessionStore.loadConversationSession(conversationId)
     @Volatile private var pendingFirstFrame: String? = restoredHandshake?.frame
+
+    init {
+        val savedPeerIdentity = sessionStore.loadConversationPeerIdentity(conversationId)
+        val hasPersistedSession = olmSessionId != null || restoredHandshake != null
+        require(savedPeerIdentity != null || !hasPersistedSession) {
+            "Старая Olm-сессия не имеет сохранённой привязки к ключу контакта. Сбрось криптосессию после повторной сверки отпечатка."
+        }
+        require(savedPeerIdentity == null || PeerSessionIdentity.matches(savedPeerIdentity, peerIdentityFingerprint)) {
+            "Ключ контакта отличается от ключа, к которому привязана сохранённая Olm-сессия. Сверь отпечаток и явно сбрось криптосессию."
+        }
+    }
     private var pendingFileTransferPlainFrame: String? = null
     private var pendingFileTransferEncryptedFrame: String? = null
     // Separate limits keep chat/control abuse bounded without throttling normal file chunks.
@@ -209,6 +225,7 @@ class P2PMessageSession(
         )
         val sessionId = started.getString("session_id")
         val firstFrame = MessageWireFrameCodec.encodeOlm(started.getJSONObject("first_message"))
+        sessionStore.bindConversationPeerIdentity(conversationId, peerIdentityFingerprint)
         sessionStore.savePendingHandshake(conversationId, sessionId, firstFrame)
         olmSessionId = sessionId
         pendingFirstFrame = firstFrame
@@ -276,6 +293,7 @@ class P2PMessageSession(
             }
             val accepted = olm.acceptFirstMessage(remoteCurve25519IdentityKey, message)
             val newSessionId = accepted.getString("session_id")
+            sessionStore.bindConversationPeerIdentity(conversationId, peerIdentityFingerprint)
             sessionStore.bindConversationSession(conversationId, newSessionId)
             sessionStore.clearPendingHandshake(conversationId)
             olmSessionId = newSessionId
