@@ -331,15 +331,6 @@ private fun HomeScreen(
                 p2pError = "Повторная отправка: " + (error.message ?: "временная ошибка")
             }
 
-            // The reserve mailbox is strictly secondary and is not polled while
-            // the direct data channel is healthy.
-            if (p2pStatus != "DATA_CHANNEL_OPEN") {
-                try {
-                    withContext(Dispatchers.IO) { session.pollFallbackMailbox() }
-                } catch (error: Exception) {
-                    p2pError = "Резервная доставка: " + (error.message ?: "временная ошибка")
-                }
-            }
             delay(15_000)
         }
     }
@@ -1393,9 +1384,6 @@ private fun HomeScreen(
                                                         }
                                                     }
                                                 }
-                                            },
-                                            fallbackRelayClient = fallbackRelayConfigStore.read()?.let {
-                                                FallbackRelayClient(it.baseUrl, it.bearerToken)
                                             },
                                             turnServerConfig = null,
                                             strictServerless = true
