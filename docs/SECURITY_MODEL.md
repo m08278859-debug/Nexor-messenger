@@ -68,6 +68,13 @@ Do not call Nexor anonymous, production-grade, or independently audited. Do not 
 - If the encrypted node-token file is malformed or Android Keystore cannot decrypt it, the service now fails closed and preserves the original file. It no longer silently deletes the credential and invents a replacement token. Recovery must be an explicit reset/re-registration action.
 - Tests cover extreme timestamp values, malformed signature/nonce encodings, and strict encrypted-token record size validation.
 
+## Coordinator response and storage-task payload limits
+
+- Coordinator responses are read through bounded streams instead of unbounded response-body string allocation. Task claims are capped at 1,500,000 bytes; node lists and metrics have smaller independent limits.
+- A storage task's Base64 ciphertext is length-checked before decoding, must use canonical standard Base64, and is limited to 1 MiB decoded data. The decoded chunk is then checked against its SHA-256 chunk ID before storage.
+- Unit tests cover canonical decoding, malformed/padded/whitespace input, and oversized payload rejection before decoding.
+- These limits reduce memory-exhaustion risk from malformed coordinator responses; they do not replace HTTPS certificate validation, server authorization, or deployment security.
+
 ## Encrypted history integrity handling
 
 - Conversation reads now have an explicit integrity-reporting API. Records that fail AES-GCM authentication, parsing, or filename-to-message-ID validation are counted and identified only by their hashed storage IDs.
