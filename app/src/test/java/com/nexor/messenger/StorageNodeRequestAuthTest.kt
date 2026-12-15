@@ -37,4 +37,29 @@ class StorageNodeRequestAuthTest {
             )
         )
     }
+
+    @Test
+    fun rejectsChangedMethodAndPath() {
+        val headers = StorageNodeRequestAuth.create(secret, "PUT", "/v1/chunks/test", "body".toByteArray())
+        assertFalse(
+            StorageNodeRequestAuth.verify(
+                secret, headers.timestamp, headers.nonce, "DELETE", "/v1/chunks/test", "body".toByteArray(), headers.signature
+            )
+        )
+        assertFalse(
+            StorageNodeRequestAuth.verify(
+                secret, headers.timestamp, headers.nonce, "PUT", "/v1/chunks/other", "body".toByteArray(), headers.signature
+            )
+        )
+    }
+
+    @Test
+    fun rejectsMalformedNonce() {
+        val headers = StorageNodeRequestAuth.create(secret, "GET", "/v1/node")
+        assertFalse(
+            StorageNodeRequestAuth.verify(
+                secret, headers.timestamp, "bad nonce", "GET", "/v1/node", ByteArray(0), headers.signature
+            )
+        )
+    }
 }
