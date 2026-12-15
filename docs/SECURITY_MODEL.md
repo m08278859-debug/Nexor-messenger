@@ -101,3 +101,10 @@ Do not call Nexor anonymous, production-grade, or independently audited. Do not 
 - JVM tests cover unsafe IDs, oversized multibyte bundles and identity round trips.
 
 These changes protect local identity records against malformed input, silent partial listings and accidental key replacement. They do not prove that a fingerprint belongs to a real person, protect a rooted/compromised phone, or replace a full encrypted-chat protocol review.
+
+## Olm peer identity binding
+
+- Each persisted conversation ratchet is pinned to a SHA-256 fingerprint derived from the Nexor ID and the contact's long-term Curve25519 and Ed25519 identity keys. Rotating one-time prekeys do not change this binding.
+- A saved Olm session cannot be reused when the imported contact identity changes. Older sessions without a recorded identity binding fail closed and require an explicit session reset after independently checking the contact fingerprint.
+- The reset action removes the selected conversation's saved ratchet pointer, pending handshake and old encrypted session pickle; it preserves encrypted message history. The next connection starts a fresh Olm handshake.
+- This prevents accidental silent reuse of a ratchet after contact-key replacement. It does not replace the full manual fingerprint comparison, and it has not yet been validated in a two-device test.
