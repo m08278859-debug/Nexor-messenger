@@ -41,3 +41,10 @@ Do not claim anonymity, production-grade security, or independently audited E2EE
 - The Kotlin vodozemac facade persists the updated encrypted session pickle after every successful outbound encryption and inbound decryption. This is required because each Olm operation advances the ratchet; the updated state is saved before the encrypted frame is returned to the transport or plaintext is returned to the chat layer.
 - The first outbound handshake persists its initial session pickle and exact first frame before attempting transport. The inbound first-message path persists the updated account pickle and initial session state.
 - This is code-path documentation, not proof of crash-consistency on every Android filesystem or successful interoperability between two physical devices. Those still require device-level testing.
+
+## Olm peer identity binding
+
+- Each persisted conversation ratchet is pinned to a SHA-256 fingerprint derived from the Nexor ID and the contact's long-term Curve25519 and Ed25519 identity keys. Rotating one-time prekeys do not change this binding.
+- A saved Olm session cannot be reused when the imported contact identity changes. Older sessions without a recorded identity binding fail closed and require an explicit session reset after independently checking the contact fingerprint.
+- The reset action removes the selected conversation's saved ratchet pointer, pending handshake and old encrypted session pickle; it preserves encrypted message history. The next connection starts a fresh Olm handshake.
+- This prevents accidental silent reuse of a ratchet after contact-key replacement. It does not replace the full manual fingerprint comparison, and it has not yet been validated in a two-device test.
