@@ -256,6 +256,54 @@ mod tests {
     }
 
     #[test]
+    fn tampered_ciphertext_is_rejected_by_olm_authentication() {
+        let alice_key = [0x41; 32];
+        let bob_key = [0x52; 32];
+        let alice = create_account(&alice_key).unwrap();
+        let bob = create_account(&bob_key).unwrap();
+
+        let first = start_outbound_session(
+            &alice.encrypted_pickle,
+            &alice_key,
+            &bob.public_bundle.curve25519_identity_key,
+            &bob.public_bundle.ed25519_signing_key,
+            &bob.public_bundle.one_time_key_id,
+            &bob.public_bundle.one_time_curve25519_key,
+            &bob.public_bundle.one_time_key_signature,
+            b"initial handshake",
+        ).unwrap();
+        let bob_received = accept_first_message(
+            &bob.encrypted_pickle,
+            &bob_key,
+            &alice.public_bundle.curve25519_identity_key,
+            &first.first_message,
+        ).unwrap();
+        let outbound = encrypt_message(
+            &first.encrypted_session_pickle,
+            &alice_key,
+            b"confidential payload",
+        ).unwrap();
+
+        let mut tampered = outbound.message.clone();
+        let replacement = if tampered.ciphertext.starts_with('A') { 'B' } else { 'A' };
+        tampered.ciphertext.replace_range(0..1, &replacement.to_string());
+
+        assert!(decrypt_message(
+            &bob_received.encrypted_session_pickle,
+            &bob_key,
+            &tampered,
+        ).is_err());
+    }
+
+    #[test]
+    fn encrypted_pickle_cannot_be_opened_with_another_device_key() {
+        let owner_key = [0x61; 32];
+        let wrong_key = [0x62; 32];
+        let account = create_account(&owner_key).unwrap();
+        assert!(restore_account(&account.encrypted_pickle, &wrong_key).is_err());
+    }
+
+    #[test]
     fn two_accounts_establish_and_ratchet_messages_both_ways() {
         let alice_pickle_key = [0xA1; 32];
         let bob_pickle_key = [0xB2; 32];
