@@ -34,6 +34,8 @@ internal class StorageNodeServer(
     private val server = ServerSocket()
     private val workers = ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(32))
     private val seenNonces = ConcurrentHashMap<String, Long>()
+    // Applied before a socket is queued, so request floods cannot fill the worker queue.
+    private val clientRateLimiter = SecuritySlidingWindowRateLimiter(600, 60_000L, 256)
     @Volatile private var closed = false
 
     fun start() {
@@ -46,6 +48,17 @@ internal class StorageNodeServer(
             while (!closed) {
                 try {
                     val socket = server.accept()
+                    val addressKey = sha256(
+                        socket.inetAddress.hostAddress.orEmpty().toByteArray(Charsets.UTF_8)
+                    )
+                    if (!clientRateLimiter.allow(addressKey, android.os.SystemClock.elapsedRealtime())) {
+                        runCatching {
+                            socket.soTimeout = 1_000
+                            respond(socket, 429, "Too Many Requests", """{"error":"rate_limited"}""")
+                        }
+                        runCatching { socket.close() }
+                        continue
+                    }
                     try {
                         workers.execute { handle(socket) }
                     } catch (_: RejectedExecutionException) {
