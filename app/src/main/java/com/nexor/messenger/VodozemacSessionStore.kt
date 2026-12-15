@@ -85,11 +85,60 @@ class VodozemacSessionStore(context: Context) {
         return preferences.getString(conversationKey(conversationId), null)
     }
 
+    @Synchronized
+    fun loadConversationPeerIdentity(conversationId: String): String? {
+        require(conversationId.isNotBlank())
+        return preferences.getString(peerIdentityKey(conversationId), null)
+    }
+
+    @Synchronized
+    fun bindConversationPeerIdentity(conversationId: String, fingerprint: String) {
+        require(conversationId.isNotBlank())
+        require(fingerprint.matches(Regex("[0-9a-f]{64}"))) { "Invalid peer identity fingerprint" }
+        val key = peerIdentityKey(conversationId)
+        val existing = preferences.getString(key, null)
+        require(existing == null || PeerSessionIdentity.matches(existing, fingerprint)) {
+            "The saved Olm session belongs to a different verified contact identity. Reset the session explicitly before reconnecting."
+        }
+        check(preferences.edit().putString(key, fingerprint).commit()) {
+            "Unable to persist the Olm peer identity binding"
+        }
+    }
+
+    /**
+     * Explicitly discards only the conversation's ratchet pointers and old session
+     * pickle after the user has independently re-verified a changed contact key.
+     * Encrypted chat history is not touched.
+     */
+    @Synchronized
+    fun resetConversationForVerifiedPeerChange(conversationId: String, newFingerprint: String) {
+        require(conversationId.isNotBlank())
+        require(newFingerprint.matches(Regex("[0-9a-f]{64}"))) { "Invalid peer identity fingerprint" }
+        val oldSessionId = preferences.getString(conversationKey(conversationId), null)
+        val pendingId = preferences.getString(pendingHandshakeKey(conversationId), null)?.let {
+            runCatching { JSONObject(it).getString("sessionId") }.getOrNull()
+        }
+        val editor = preferences.edit()
+            .remove(conversationKey(conversationId))
+            .remove(pendingHandshakeKey(conversationId))
+            .putString(peerIdentityKey(conversationId), newFingerprint)
+        oldSessionId?.let { editor.remove(storageKey(it)) }
+        pendingId?.let { editor.remove(storageKey(it)) }
+        check(editor.commit()) { "Unable to reset the old Olm session" }
+    }
+
     private fun conversationKey(conversationId: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(conversationId.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
         return "conversation_$digest"
+    }
+
+    private fun peerIdentityKey(conversationId: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(conversationId.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return "peer_identity_$digest"
     }
 
     private fun storageKey(sessionId: String): String {
