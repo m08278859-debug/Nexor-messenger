@@ -76,35 +76,31 @@ internal class StorageNodeServer(
             try {
                 client.soTimeout = 8_000
                 val input = BufferedInputStream(client.getInputStream())
-                val lines = String(readHeaders(input), Charsets.US_ASCII).split("\r\n")
-                val request = lines.firstOrNull().orEmpty().split(" ")
-                if (request.size != 3 || request[2] != "HTTP/1.1") {
-                    respond(client, 400, "Bad Request", "{}")
+                val rawHeaders = String(readHeaders(input), Charsets.US_ASCII)
+                val lines = rawHeaders.removeSuffix("\r\n\r\n").split("\r\n")
+                val parsedRequest = StorageNodeHttpRequestPolicy.parseRequestLine(lines.firstOrNull().orEmpty())
+                val headers = StorageNodeHttpRequestPolicy.parseHeaders(lines.drop(1))
+                if (parsedRequest == null || headers == null) {
+                    respond(client, 400, "Bad Request", """{"error":"invalid_http_request"}""")
                     return
                 }
-                val headers = lines.drop(1).mapNotNull { line ->
-                    val index = line.indexOf(':')
-                    if (index <= 0) null
-                    else line.substring(0, index).trim().lowercase() to line.substring(index + 1).trim()
-                }.toMap()
-                val path = request[1].substringBefore('?')
-                if (request[0] == "GET" && path == "/health") {
+                val method = parsedRequest.method
+                val path = parsedRequest.path
+                val length = StorageNodeHttpRequestPolicy.contentLength(method, path, headers)
+                if (length == null) {
+                    respond(client, 400, "Bad Request", """{"error":"invalid_http_body"}""")
+                    return
+                }
+                if (method == "GET" && path == "/health") {
                     respond(client, 200, "OK", JSONObject().put("status", "online").toString())
                     return
                 }
-                val body = if (request[0] == "PUT") {
-                    val length = headers["content-length"]?.toLongOrNull()
-                    if (length == null || length !in 1..MAX_CHUNK_BYTES) {
-                        respond(client, 413, "Payload Too Large", """{"error":"invalid_chunk_size"}""")
-                        return
-                    }
-                    readBody(input, length.toInt())
-                } else ByteArray(0)
+                val body = if (method == "PUT") readBody(input, length.toInt()) else ByteArray(0)
                 val timestamp = headers["x-nexor-timestamp"].orEmpty()
                 val nonce = headers["x-nexor-nonce"].orEmpty()
                 val signature = headers["x-nexor-signature"].orEmpty()
                 val authenticated = StorageNodeRequestAuth.verify(
-                    bearerToken, timestamp, nonce, request[0], path, body, signature
+                    bearerToken, timestamp, nonce, method, path, body, signature
                 )
                 val now = System.currentTimeMillis()
                 val nonceAccepted = if (!authenticated) false else synchronized(seenNonces) {
@@ -116,7 +112,7 @@ internal class StorageNodeServer(
                     respond(client, 401, "Unauthorized", """{"error":"unauthorized"}""")
                     return
                 }
-                if (request[0] == "GET" && path == "/v1/node") {
+                if (method == "GET" && path == "/v1/node") {
                     respond(client, 200, "OK", JSONObject()
                         .put("nodeId", nodeId)
                         .put("quotaBytes", quotaBytes)
@@ -132,7 +128,7 @@ internal class StorageNodeServer(
                     return
                 }
                 val target = File(directory, id)
-                when (request[0]) {
+                when (method) {
                     "PUT" -> {
                         val length = body.size.toLong()
                         val bytes = body
