@@ -32,10 +32,6 @@ class MessageEnvelopeReceiver(
         // Verify before decrypting or recording acceptance.
         envelope.verifySender(trustedSenderSigningPublicKeyJson)
 
-        if (replayGuard.contains(envelope.conversationId, envelope.messageId)) {
-            throw DuplicateMessageException()
-        }
-
         val plaintext = recipientIdentity.decrypt(
             envelope.ciphertextBase64,
             envelope.conversationId
@@ -49,10 +45,15 @@ class MessageEnvelopeReceiver(
             createdAtEpochMillis = envelope.createdAtEpochMillis,
             plaintext = plaintext
         )
-        // Persist the recipient's local copy before committing replay state. If
-        // storage fails, the sender receives no ACK and a later retry can be tried.
-        persistBeforeReplayCommit(received)
-        replayGuard.remember(envelope.conversationId, envelope.messageId)
+        // Persist the local copy and commit replay protection as one serialized step.
+        // Concurrent duplicate deliveries cannot both pass the acceptance check.
+        val accepted = replayGuard.persistIfNew(
+            envelope.conversationId,
+            envelope.messageId
+        ) {
+            persistBeforeReplayCommit(received)
+        }
+        if (!accepted) throw DuplicateMessageException()
         return received
     }
 }
