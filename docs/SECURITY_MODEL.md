@@ -75,6 +75,12 @@ Do not call Nexor anonymous, production-grade, or independently audited. Do not 
 - Unit tests cover canonical decoding, malformed/padded/whitespace input, and oversized payload rejection before decoding.
 - These limits reduce memory-exhaustion risk from malformed coordinator responses; they do not replace HTTPS certificate validation, server authorization, or deployment security.
 
+## Coordinator credential recovery
+
+- A saved coordinator token is now size-bounded before reading and decrypted only with the existing Android Keystore key. A missing key, invalid authentication tag, malformed file or invalid token format is reported as an error rather than treated as an absent token.
+- The storage service reuses a valid saved token instead of registering a fresh coordinator identity on every service start. If the saved credential is damaged, it stops coordinator participation and reports that explicit recovery is required; it does not silently replace the credential.
+- The encrypted token file is preserved on failure. Automatic recovery/rotation is intentionally not attempted because that could hide local tampering or create duplicate node identities.
+
 ## Encrypted history integrity handling
 
 - Conversation reads now have an explicit integrity-reporting API. Records that fail AES-GCM authentication, parsing, or filename-to-message-ID validation are counted and identified only by their hashed storage IDs.
