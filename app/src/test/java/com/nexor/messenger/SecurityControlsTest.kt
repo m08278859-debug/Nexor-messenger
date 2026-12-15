@@ -28,6 +28,14 @@ class SecurityControlsTest {
     }
 
     @Test
+    fun limiterDoesNotExpireAnEventAtMonotonicTimeZeroPrematurely() {
+        val limiter = SecuritySlidingWindowRateLimiter(1, 1_000, 1)
+        assertTrue(limiter.allow("deviceA", 0))
+        assertFalse(limiter.allow("deviceA", 1))
+        assertTrue(limiter.allow("deviceA", 1_000))
+    }
+
+    @Test
     fun limiterAllowsOnlyConfiguredCountWithinWindow() {
         val limiter = SecuritySlidingWindowRateLimiter(2, 1_000, 10)
         assertTrue(limiter.allow("deviceA", 100))
