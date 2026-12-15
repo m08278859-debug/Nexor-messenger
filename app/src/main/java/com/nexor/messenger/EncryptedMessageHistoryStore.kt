@@ -58,17 +58,39 @@ class EncryptedMessageHistoryStore(context: Context) {
         }
     }
 
+    /**
+     * Reads a conversation without hiding damaged records. Corrupt files are left untouched
+     * so a later recovery/export path can inspect them; their hashed filenames are reported,
+     * never their contents or cryptographic material.
+     */
     @Synchronized
-    fun readConversation(conversationId: String): List<LocalMessageRecord> {
+    fun readConversationWithIntegrity(conversationId: String): MessageHistoryReadResult {
         require(conversationId.isNotBlank())
-        return directory.listFiles { file -> file.isFile && file.name.endsWith(".bin") }
+        val records = mutableListOf<LocalMessageRecord>()
+        val corruptRecordIds = mutableListOf<String>()
+        directory.listFiles { file -> file.isFile && file.name.endsWith(".bin") }
             .orEmpty()
-            .mapNotNull { file ->
-                try { decryptRecord(file) } catch (_: Exception) { null }
+            .forEach { file ->
+                try {
+                    val record = decryptRecord(file)
+                    if (record.conversationId == conversationId) records += record
+                } catch (_: Exception) {
+                    corruptRecordIds += file.nameWithoutExtension
+                }
             }
-            .filter { it.conversationId == conversationId }
-            .sortedBy { it.createdAtEpochMillis }
+        return MessageHistoryReadResult(
+            records = records.sortedBy { it.createdAtEpochMillis },
+            corruptRecordIds = corruptRecordIds
+        )
     }
+
+    /**
+     * Compatibility API: fail closed if any history record cannot be authenticated or parsed.
+     * Call readConversationWithIntegrity when the UI needs to display a recoverable warning.
+     */
+    @Synchronized
+    fun readConversation(conversationId: String): List<LocalMessageRecord> =
+        readConversationWithIntegrity(conversationId).requireClean().records
 
     /** Outgoing messages remain retryable until a verified app-level receipt arrives. */
     @Synchronized
@@ -189,6 +211,25 @@ class EncryptedMessageHistoryStore(context: Context) {
         val V2_MAGIC = byteArrayOf(0x4e, 0x58, 0x48, 0x32) // "NXH2"
     }
 }
+
+
+/** Result of an authenticated history scan. Corrupt records are never silently deleted. */
+data class MessageHistoryReadResult(
+    val records: List<LocalMessageRecord>,
+    val corruptRecordIds: List<String>
+) {
+    fun requireClean(): MessageHistoryReadResult {
+        if (corruptRecordIds.isNotEmpty()) {
+            throw MessageHistoryIntegrityException(corruptRecordIds.size)
+        }
+        return this
+    }
+}
+
+class MessageHistoryIntegrityException(val corruptRecordCount: Int) :
+    IllegalStateException(
+        "Не удалось проверить целостность $corruptRecordCount записей истории. Исходные файлы сохранены."
+    )
 
 data class LocalMessageRecord(
     val messageId: String,
