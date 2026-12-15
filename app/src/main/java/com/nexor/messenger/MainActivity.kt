@@ -255,6 +255,7 @@ private fun HomeScreen(
     var notificationStatus by remember { mutableStateOf("") }
     var attachmentToSave by remember { mutableStateOf<ChatAttachment?>(null) }
     var receivedFileToSave by remember { mutableStateOf<File?>(null) }
+    var receivedFileGuardReport by remember { mutableStateOf<NexorFileGuard.Report?>(null) }
     var receivedMediaFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var fileTransferProgress by remember { mutableStateOf<String?>(null) }
     var audioCallStatus by remember { mutableStateOf("Аудиозвонок не активен.") }
@@ -674,6 +675,7 @@ private fun HomeScreen(
         val receivedFile = receivedFileToSave
         attachmentToSave = null
         receivedFileToSave = null
+        receivedFileGuardReport = null
         if (uri != null && (attachment != null || receivedFile != null)) {
             coroutineScope.launch {
                 try {
@@ -1353,12 +1355,23 @@ private fun HomeScreen(
                                                     try {
                                                         val completed = fileTransferReceiver.accept(frame)
                                                         if (completed != null) {
+                                                            val report = NexorFileGuard.inspect(
+                                                                completed,
+                                                                File(appContext.filesDir, "received_files")
+                                                            )
                                                             mainHandler.post {
                                                                 receivedFileToSave = completed
-                                                                if (completed.name.startsWith("nexor_voice_") || completed.name.startsWith("nexor_video_")) {
+                                                                receivedFileGuardReport = report
+                                                                val isVoiceOrVideo = completed.name.startsWith("nexor_voice_") ||
+                                                                    completed.name.startsWith("nexor_video_")
+                                                                if (isVoiceOrVideo && report.verdict == NexorFileGuard.Verdict.MEDIA_PREVIEW_ALLOWED) {
                                                                     receivedMediaFiles = (receivedMediaFiles + completed).takeLast(20)
                                                                 }
-                                                                p2pStatus = "Файл получен: ${completed.name}"
+                                                                p2pStatus = when (report.verdict) {
+                                                                    NexorFileGuard.Verdict.MEDIA_PREVIEW_ALLOWED -> "Файл получен. Проверка структуры пройдена; антивирусная проверка не выполнялась."
+                                                                    NexorFileGuard.Verdict.QUARANTINED_FOR_REVIEW -> "Файл помещён в закрытое хранилище Nexor для ручной проверки."
+                                                                    NexorFileGuard.Verdict.REJECTED -> "Файл отклонён проверкой Nexor Guard."
+                                                                }
                                                             }
                                                         }
                                                     } catch (error: Exception) {
@@ -1647,8 +1660,26 @@ private fun HomeScreen(
                         Text(mediaRecordingStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                     }
                     if (receivedFileToSave != null) {
+                        val guardReport = receivedFileGuardReport
+                        if (guardReport != null) {
+                            Text(
+                                "Nexor Guard · ${guardReport.title}\n${guardReport.details}",
+                                fontSize = 11.sp,
+                                color = if (guardReport.verdict == NexorFileGuard.Verdict.REJECTED) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                            )
+                        }
                         TextButton(onClick = { attachmentSaveLauncher.launch(receivedFileToSave!!.name) }) {
                             Text("Сохранить полученный файл: ${receivedFileToSave!!.name}")
+                        }
+                        TextButton(onClick = {
+                            receivedFileToSave?.delete()
+                            receivedMediaFiles = receivedMediaFiles.filterNot { it == receivedFileToSave }
+                            receivedFileToSave = null
+                            receivedFileGuardReport = null
+                            p2pStatus = "Полученный файл удалён из хранилища Nexor."
+                        }) {
+                            Text("Удалить полученный файл")
                         }
                     }
                     if (notificationStatus.isNotBlank()) {
