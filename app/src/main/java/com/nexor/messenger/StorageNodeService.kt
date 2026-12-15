@@ -47,7 +47,6 @@ class StorageNodeService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START -> {
-                startForeground(NOTIFICATION_ID, notification("Запуск узла Nexor…"))
                 if (nodeServer != null) return START_STICKY
                 val contribution = StorageContributionStore(applicationContext).read()
                 if (!contribution.enabled || contribution.gigabytes <= 0 || contribution.nodeId.isNullOrBlank()) {
@@ -56,6 +55,9 @@ class StorageNodeService : Service() {
                     return START_NOT_STICKY
                 }
                 try {
+                    // Starting a foreground service can be rejected by Android/OEM policy.
+                    // Keep this inside the guarded block so a denied start cannot crash the app.
+                    startForeground(NOTIFICATION_ID, notification("Запуск узла Nexor…"))
                     val token = StorageNodeSecretStore(applicationContext).getOrCreateToken()
                     val server = StorageNodeServer(
                         applicationContext,
@@ -71,9 +73,13 @@ class StorageNodeService : Service() {
                     getSystemService(NotificationManager::class.java)
                         .notify(NOTIFICATION_ID, notification("Узел активен · экран можно выключить · порт " + StorageNodeServer.DEFAULT_PORT))
                 } catch (error: Exception) {
+                    nodeServer?.let { runCatching { it.close() } }
+                    nodeServer = null
+                    coordinatorJob?.cancel()
+                    taskJob?.cancel()
                     releaseCpuWakeLock()
                     runtime.set(false, message = "Не удалось запустить узел: " + (error.message ?: "ошибка"))
-                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                     stopSelf()
                 }
             }
@@ -185,7 +191,7 @@ class StorageNodeService : Service() {
     private fun stopNode() {
         coordinatorJob?.cancel()
         taskJob?.cancel()
-        nodeServer?.close()
+        nodeServer?.let { runCatching { it.close() } }
         nodeServer = null
         releaseCpuWakeLock()
         runtime.set(false, message = "Узел остановлен. Координатор отметит его офлайн после окончания срока сигнала.")
@@ -193,7 +199,7 @@ class StorageNodeService : Service() {
 
     override fun onDestroy() {
         val wasRunning = runtime.read().running
-        nodeServer?.close()
+        nodeServer?.let { runCatching { it.close() } }
         nodeServer = null
         releaseCpuWakeLock()
         if (wasRunning) runtime.set(false, message = "Служба узла остановлена системой.")
@@ -240,7 +246,9 @@ class StorageNodeService : Service() {
         }
 
         fun stop(context: Context) {
-            context.startService(Intent(context, StorageNodeService::class.java).setAction(ACTION_STOP))
+            // stopService is allowed for stopping an existing service even when
+            // Android restricts starting new background services.
+            context.stopService(Intent(context, StorageNodeService::class.java))
         }
     }
 }
