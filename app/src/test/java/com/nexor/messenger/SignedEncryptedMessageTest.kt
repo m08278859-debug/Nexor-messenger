@@ -24,15 +24,10 @@ class SignedEncryptedMessageTest {
         assertEquals(
             "Привет, Nexor!",
             envelope.verifyAndDecrypt(
-                senderSigning.exportPublicKey(),
-                recipient,
-                "nexor-sender",
-                "nexor-recipient",
-                "chat-001"
+                senderSigning.exportPublicKey(), recipient,
+                "nexor-sender", "nexor-recipient", "chat-001"
             )
         )
-        // Keep this reference to make explicit that sender encryption and signing
-        // identities are independent key pairs.
         assert(envelope.ciphertextBase64.isNotBlank())
         assert(senderEncryption.exportPublicKey().isNotBlank())
     }
@@ -46,10 +41,7 @@ class SignedEncryptedMessageTest {
             "msg-002", "sender", "recipient", "chat-002", 1_800_000_000_001L,
             "Проверка", recipient.exportPublicKey(), sender
         )
-
-        assertThrows(Exception::class.java) {
-            envelope.verifySender(impostor.exportPublicKey())
-        }
+        assertThrows(Exception::class.java) { envelope.verifySender(impostor.exportPublicKey()) }
     }
 
     @Test
@@ -60,10 +52,9 @@ class SignedEncryptedMessageTest {
             "msg-003", "sender", "recipient", "chat-003", 1_800_000_000_002L,
             "Исходное сообщение", recipient.exportPublicKey(), sender
         )
-        val changed = envelope.copy(ciphertextBase64 = envelope.ciphertextBase64 + "A")
-
         assertThrows(Exception::class.java) {
-            changed.verifySender(sender.exportPublicKey())
+            envelope.copy(ciphertextBase64 = envelope.ciphertextBase64 + "A")
+                .verifySender(sender.exportPublicKey())
         }
     }
 
@@ -75,7 +66,6 @@ class SignedEncryptedMessageTest {
             "msg-004", "sender", "recipient", "chat-004", 1_800_000_000_003L,
             "Проверка адресата", recipient.exportPublicKey(), sender
         )
-
         assertThrows(Exception::class.java) {
             envelope.copy(recipientId = "attacker").verifySender(sender.exportPublicKey())
         }
@@ -89,11 +79,48 @@ class SignedEncryptedMessageTest {
             "msg-005", "sender", "recipient", "chat-005", 1_800_000_000_004L,
             "Проверка", recipient.exportPublicKey(), sender
         )
-
         assertThrows(IllegalArgumentException::class.java) {
             envelope.verifyAndDecrypt(
                 sender.exportPublicKey(), recipient, "sender", "recipient", "other-chat"
             )
+        }
+    }
+
+    @Test
+    fun rejectsOversizedMessageIdentityBeforeSigning() {
+        val sender = MessageSigningIdentity.generate()
+        val recipient = MessageCryptoIdentity.generate()
+        assertThrows(IllegalArgumentException::class.java) {
+            SignedEncryptedMessage.create(
+                "m".repeat(129), "sender", "recipient", "chat", 1_800_000_000_005L,
+                "Слишком длинный ID", recipient.exportPublicKey(), sender
+            )
+        }
+    }
+
+    @Test
+    fun rejectsOversizedUtf8ConversationIdentity() {
+        val sender = MessageSigningIdentity.generate()
+        val recipient = MessageCryptoIdentity.generate()
+        assertThrows(IllegalArgumentException::class.java) {
+            SignedEncryptedMessage.create(
+                "msg", "sender", "recipient", "я".repeat(129), 1_800_000_000_006L,
+                "Слишком длинный ID", recipient.exportPublicKey(), sender
+            )
+        }
+    }
+
+    @Test
+    fun rejectsOversizedCiphertextBeforeSignatureVerification() {
+        val sender = MessageSigningIdentity.generate()
+        val recipient = MessageCryptoIdentity.generate()
+        val envelope = SignedEncryptedMessage.create(
+            "msg-006", "sender", "recipient", "chat-006", 1_800_000_000_007L,
+            "Обычное сообщение", recipient.exportPublicKey(), sender
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            envelope.copy(ciphertextBase64 = "A".repeat(240 * 1024 + 1))
+                .verifySender(sender.exportPublicKey())
         }
     }
 }
