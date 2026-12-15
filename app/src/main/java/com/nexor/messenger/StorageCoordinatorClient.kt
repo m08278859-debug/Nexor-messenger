@@ -4,6 +4,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayOutputStream
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -76,7 +77,7 @@ internal class StorageCoordinatorClient(config: FallbackRelayConfig) {
         )
         return response.use {
             if (it.code != 201) throw IllegalStateException("Координатор не зарегистрировал узел (HTTP ${it.code}).")
-            StorageCoordinatorRegistration(JSONObject(it.body?.string().orEmpty()).getString("nodeToken"))
+            StorageCoordinatorRegistration(JSONObject(readBodyLimited(it, 16 * 1024)).getString("nodeToken"))
         }
     }
 
@@ -101,7 +102,7 @@ internal class StorageCoordinatorClient(config: FallbackRelayConfig) {
         )
         return response.use {
             if (!it.isSuccessful) throw IllegalStateException("Не удалось получить задачу узла (HTTP ${it.code}).")
-            val task = JSONObject(it.body?.string().orEmpty()).optJSONObject("task") ?: return@use null
+            val task = JSONObject(readBodyLimited(it, MAX_TASK_RESPONSE_BYTES)).optJSONObject("task") ?: return@use null
             StorageCoordinatorTask(
                 taskId = task.getString("taskId"),
                 objectId = task.getString("objectId"),
@@ -140,7 +141,7 @@ internal class StorageCoordinatorClient(config: FallbackRelayConfig) {
         )
         return response.use {
             if (!it.isSuccessful) throw IllegalStateException("Нет доступа к статистике пула (HTTP ${it.code}).")
-            val json = JSONObject(it.body?.string().orEmpty())
+            val json = JSONObject(readBodyLimited(it, 64 * 1024))
             StorageCoordinatorStats(
                 totalNodes = json.optLong("totalNodes"),
                 onlineNodes = json.optLong("onlineNodes"),
@@ -160,7 +161,7 @@ internal class StorageCoordinatorClient(config: FallbackRelayConfig) {
         )
         return response.use {
             if (!it.isSuccessful) throw IllegalStateException("Нет доступа к списку узлов (HTTP ${it.code}).")
-            val array = JSONObject(it.body?.string().orEmpty()).optJSONArray("nodes") ?: return@use emptyList()
+            val array = JSONObject(readBodyLimited(it, 256 * 1024)).optJSONArray("nodes") ?: return@use emptyList()
             (0 until array.length()).mapNotNull { index ->
                 val item = array.optJSONObject(index) ?: return@mapNotNull null
                 val id = item.optString("nodeId")
@@ -211,9 +212,31 @@ internal class StorageCoordinatorClient(config: FallbackRelayConfig) {
         }
     }
 
+    private fun readBodyLimited(response: okhttp3.Response, maxBytes: Int): String {
+        val body = response.body ?: return ""
+        val declared = body.contentLength()
+        require(declared == -1L || declared <= maxBytes.toLong()) {
+            "Ответ координатора превышает допустимый размер."
+        }
+        val output = ByteArrayOutputStream(minOf(maxBytes, 8 * 1024))
+        body.byteStream().use { input ->
+            val buffer = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                require(total <= maxBytes) { "Ответ координатора превышает допустимый размер." }
+                output.write(buffer, 0, count)
+            }
+        }
+        return String(output.toByteArray(), Charsets.UTF_8)
+    }
+
     private fun execute(request: Request) = http.newCall(request).execute()
 
     private companion object {
+        const val MAX_TASK_RESPONSE_BYTES = 1_500_000
         val JSON = "application/json; charset=utf-8".toMediaType()
     }
 }
