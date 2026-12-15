@@ -4,7 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PeerSessionIdentityTest {
-    @Test fun stableIdentityIgnoresOneTimePrekeyChanges() {
+    @Test fun sameLongTermKeysProduceSameBinding() {
         val first = PeerSessionIdentity.fingerprint("alice", "curve-key", "ed-key", "message-signing-key")
         val second = PeerSessionIdentity.fingerprint("alice", "curve-key", "ed-key", "message-signing-key")
         assertEquals(first, second)
