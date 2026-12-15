@@ -42,6 +42,9 @@ internal object StorageNodeHttpRequestPolicy {
 
     /** Returns the exact body length, or null for unsupported/ambiguous framing. */
     fun contentLength(method: String, path: String, headers: Map<String, String>): Long? {
+        // Keep this policy safe even when callers pass a map that did not come
+        // through parseHeaders (for example, tests or future internal callers).
+        if ("transfer-encoding" in headers || "content-encoding" in headers || "expect" in headers) return null
         if (method == "PUT") {
             if (!path.startsWith("/v1/chunks/")) return null
             val raw = headers["content-length"] ?: return null
