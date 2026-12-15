@@ -237,6 +237,7 @@ private fun HomeScreen(
     var contactCandidate by remember { mutableStateOf<ContactIdentityBundle?>(null) }
     var contactTrustMessage by remember { mutableStateOf("") }
     var pendingKeyChange by remember { mutableStateOf<ContactIdentityBundle?>(null) }
+    var resetOlmSessionDialog by remember { mutableStateOf(false) }
     var trustedContacts by remember { mutableStateOf<List<ContactIdentityBundle>>(emptyList()) }
     var localIdentityBundleJson by remember { mutableStateOf("") }
     var localIdentityStatus by remember { mutableStateOf("") }
@@ -1187,6 +1188,43 @@ private fun HomeScreen(
             )
         }
         }
+        if (resetOlmSessionDialog) {
+            AlertDialog(
+                onDismissRequest = { resetOlmSessionDialog = false },
+                title = { Text("Сбросить криптосессию?") },
+                text = {
+                    Text("Будет удалено только сохранённое состояние Olm-сессии для выбранного чата. История сообщений останется. При следующем подключении создастся новая сессия. Делай это только после повторной сверки полного отпечатка контакта.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        try {
+                            val contact = trustedContacts.firstOrNull {
+                                stableConversationId(userId, it.nexorId) == activeConversationId
+                            } ?: throw IllegalStateException("Сначала выбери доверенный контакт.")
+                            val olmJson = contact.olmPublicBundleJson
+                                ?: throw IllegalStateException("У контакта нет актуального Olm-набора ключей.")
+                            val bundle = org.json.JSONObject(olmJson)
+                            val fingerprint = PeerSessionIdentity.fingerprint(
+                                contact.nexorId,
+                                bundle.getString("curve25519_identity_key"),
+                                bundle.getString("ed25519_signing_key")
+                            )
+                            VodozemacSessionStore(appContext)
+                                .resetConversationForVerifiedPeerChange(activeConversationId, fingerprint)
+                            p2pSession?.close()
+                            p2pSession = null
+                            p2pError = "Криптосессия сброшена. История сохранена; при следующем подключении будет создан новый Olm-сеанс."
+                        } catch (error: Exception) {
+                            p2pError = error.message ?: "Не удалось сбросить криптосессию."
+                        }
+                        resetOlmSessionDialog = false
+                    }) { Text("Сбросить") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { resetOlmSessionDialog = false }) { Text("Отмена") }
+                }
+            )
+        }
         if (selectedTab == 0 && trustedContacts.isEmpty()) {
             Text("Чаты", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
@@ -1242,6 +1280,10 @@ private fun HomeScreen(
                 Spacer(Modifier.height(6.dp))
                 Text("Состояние: $p2pStatus", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                 if (p2pError.isNotBlank()) Text(p2pError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                TextButton(
+                    onClick = { resetOlmSessionDialog = true },
+                    enabled = activeConversationId.isNotBlank()
+                ) { Text("Сбросить криптосессию") }
                 Button(
                     onClick = {
                         val contact = trustedContacts.firstOrNull {
