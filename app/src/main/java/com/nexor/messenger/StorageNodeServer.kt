@@ -149,11 +149,11 @@ internal class StorageNodeServer(
                         }
                         val bytes = try {
                             readChunk(id) ?: run {
-                                respond(client, 404, "Not Found", """{\"error\":\"chunk_not_found\"}""")
+                                respond(client, 404, "Not Found", """{"error":"chunk_not_found"}""")
                                 return
                             }
                         } catch (_: Exception) {
-                            respond(client, 500, "Internal Server Error", """{\"error\":\"stored_chunk_integrity_failure\"}""")
+                            respond(client, 500, "Internal Server Error", """{"error":"stored_chunk_integrity_failure"}""")
                             return
                         }
                         respondBytes(client, 200, "OK", bytes, "application/octet-stream")
