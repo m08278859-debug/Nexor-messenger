@@ -1,7 +1,9 @@
 # Nexor Messenger — Legal & Privacy Readiness Checklist
 
+**Launch scope decision (2026-12-15): the intended user market is the Russian Federation only. EU/EEA countries are not intended launch markets.**
+**Important:** this file's GDPR / EU material is retained only as a contingency reference. It is not the selected launch-market checklist. The Russia launch review is governed by `docs/RUSSIA_RELEASE_READINESS.md`. A Russia-only target market does not by itself settle which law applies to an operator established elsewhere; counsel must assess the real operator's country and actual service activity.
 **Status: preparation only — not a legal opinion, certification, or claim of GDPR / Google Play compliance.**
-**Applies to:** current Android prototype and any later service operated for users in the EU/EEA. Re-check the law and platform rules before each public release.
+**Applies to:** EU/EEA law only if the real operator, distribution, targeting, or actual processing makes it applicable despite the Russia-only market plan. Re-check the law and platform rules before any scope change.
 
 ## Release gate
 
