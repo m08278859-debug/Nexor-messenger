@@ -46,6 +46,13 @@ class P2PMessageSession(
     @Volatile private var pendingFirstFrame: String? = restoredHandshake?.frame
     private var pendingFileTransferPlainFrame: String? = null
     private var pendingFileTransferEncryptedFrame: String? = null
+    // Separate limits keep chat/control abuse bounded without throttling normal file chunks.
+    private val inboundChatLimiter = SecuritySlidingWindowRateLimiter(120, 60_000L, 1)
+    private val outboundChatLimiter = SecuritySlidingWindowRateLimiter(60, 60_000L, 1)
+    private val inboundFileFrameLimiter = SecuritySlidingWindowRateLimiter(40, 1_000L, 1)
+    private val outboundFileFrameLimiter = SecuritySlidingWindowRateLimiter(40, 1_000L, 1)
+    private val inboundControlLimiter = SecuritySlidingWindowRateLimiter(60, 60_000L, 1)
+    private val monotonicClock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
     private val transport = WebRtcP2PTransport(
         context = context,
         initiator = initiator,
@@ -68,6 +75,9 @@ class P2PMessageSession(
 
             override fun onEncryptedPayload(payload: String) {
                 try {
+                    require(SecurityInputPolicy.isBoundedUtf8(payload, MAX_ENCRYPTED_FRAME_UTF8_BYTES)) {
+                        "Сетевой кадр превышает допустимый размер."
+                    }
                     when (val frame = MessageWireFrameCodec.decode(payload)) {
                         is MessageWireFrame.Olm -> handleOlmMessage(frame.message)
                         is MessageWireFrame.Receipt -> handleDeliveryReceipt(frame.receipt)
@@ -122,6 +132,12 @@ class P2PMessageSession(
     @Synchronized
     fun send(plaintext: String): Boolean {
         require(plaintext.isNotBlank()) { "Message cannot be empty" }
+        require(SecurityInputPolicy.isBoundedUtf8(plaintext, SecurityInputPolicy.MAX_DISPLAY_TEXT_UTF8_BYTES)) {
+            "Сообщение превышает допустимый размер."
+        }
+        check(outboundChatLimiter.allow(localUserId, monotonicClock())) {
+            "Слишком много сообщений. Подождите немного."
+        }
         val record = LocalMessageRecord(
             messageId = UUID.randomUUID().toString(),
             conversationId = conversationId,
@@ -139,6 +155,12 @@ class P2PMessageSession(
     @Synchronized
     fun sendFileTransferFrame(frame: String): Boolean {
         require(frame.isNotBlank()) { "Пустой кадр передачи файла." }
+        require(SecurityInputPolicy.isBoundedUtf8(frame, MAX_FILE_FRAME_UTF8_BYTES)) {
+            "Кадр передачи файла превышает допустимый размер."
+        }
+        check(outboundFileFrameLimiter.allow(localUserId, monotonicClock())) {
+            "Слишком высокая скорость отправки частей файла."
+        }
         val sessionId = olmSessionId ?: return false
         if (pendingFileTransferPlainFrame != frame) {
             if (pendingFileTransferPlainFrame != null) return false
@@ -270,6 +292,9 @@ class P2PMessageSession(
         val payload = JSONObject(encoded)
         return when (payload.getString("kind")) {
             "session_init" -> {
+                check(inboundControlLimiter.allow(remoteUserId, monotonicClock())) {
+                    "Слишком много управляющих сообщений от контакта."
+                }
                 require(payload.getString("senderId") == remoteUserId)
                 require(payload.getString("recipientId") == localUserId)
                 require(payload.getString("conversationId") == conversationId)
@@ -277,6 +302,9 @@ class P2PMessageSession(
                 "session_init"
             }
             "chat" -> {
+                check(inboundChatLimiter.allow(remoteUserId, monotonicClock())) {
+                    "Слишком много сообщений от контакта."
+                }
                 val messageId = payload.getString("messageId")
                 val senderId = payload.getString("senderId")
                 val recipientId = payload.getString("recipientId")
@@ -286,6 +314,9 @@ class P2PMessageSession(
                 require(senderId == remoteUserId && recipientId == localUserId)
                 require(incomingConversation == conversationId)
                 require(messageId.isNotBlank() && createdAt > 0L && body.isNotBlank())
+                require(SecurityInputPolicy.isBoundedUtf8(body, SecurityInputPolicy.MAX_DISPLAY_TEXT_UTF8_BYTES)) {
+                    "Полученное сообщение превышает допустимый размер."
+                }
                 if (replayGuard.contains(conversationId, messageId)) {
                     sendReceipt(messageId)
                     return "chat:$messageId"
@@ -317,11 +348,20 @@ class P2PMessageSession(
             }
             "file_transfer" -> {
                 val frame = payload.getString("frame")
-                require(frame.isNotBlank() && frame.length <= 160 * 1024)
+                require(frame.isNotBlank() &&
+                    SecurityInputPolicy.isBoundedUtf8(frame, MAX_FILE_FRAME_UTF8_BYTES)) {
+                    "Кадр передачи файла превышает допустимый размер."
+                }
+                check(inboundFileFrameLimiter.allow(remoteUserId, monotonicClock())) {
+                    "Слишком высокая скорость получения частей файла."
+                }
                 listener.onFileTransferPayload(frame)
                 "file_transfer"
             }
             "call_control" -> {
+                check(inboundControlLimiter.allow(remoteUserId, monotonicClock())) {
+                    "Слишком много управляющих сообщений от контакта."
+                }
                 require(payload.getString("senderId") == remoteUserId)
                 require(payload.getString("recipientId") == localUserId)
                 require(payload.getString("conversationId") == conversationId)
@@ -331,6 +371,9 @@ class P2PMessageSession(
                 "call_control"
             }
             "receipt" -> {
+                check(inboundControlLimiter.allow(remoteUserId, monotonicClock())) {
+                    "Слишком много квитанций от контакта."
+                }
                 val receipt = DeliveryReceipt(
                     version = payload.getInt("version"),
                     messageId = payload.getString("messageId"),
@@ -395,4 +438,8 @@ class P2PMessageSession(
 
     fun close() = transport.close()
 
+    private companion object {
+        const val MAX_ENCRYPTED_FRAME_UTF8_BYTES = 192 * 1024
+        const val MAX_FILE_FRAME_UTF8_BYTES = 96 * 1024
+    }
 }
