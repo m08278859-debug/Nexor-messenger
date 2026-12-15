@@ -11,7 +11,8 @@ package com.nexor.messenger
  * UI/history only; this class does not send it back to signaling or another peer.
  */
 class MessageEnvelopeReceiver(
-    private val replayGuard: MessageReplayGuard
+    private val replayGuard: MessageReplayGuard,
+    private val freshnessPolicy: MessageEnvelopeFreshnessPolicy = MessageEnvelopeFreshnessPolicy()
 ) {
     @Synchronized
     fun receive(
@@ -29,8 +30,11 @@ class MessageEnvelopeReceiver(
         require(envelope.recipientId == expectedRecipientId) { "Unexpected recipient" }
         require(envelope.conversationId == expectedConversationId) { "Unexpected conversation" }
 
-        // Verify before decrypting or recording acceptance.
+        // Verify the signature before applying timestamp policy or decrypting.
         envelope.verifySender(trustedSenderSigningPublicKeyJson)
+        require(freshnessPolicy.accepts(envelope.createdAtEpochMillis)) {
+            "Message timestamp is invalid or implausibly far in the future"
+        }
 
         val plaintext = recipientIdentity.decrypt(
             envelope.ciphertextBase64,
