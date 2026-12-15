@@ -113,7 +113,15 @@ class StorageNodeService : Service() {
                 return@launch
             }
             val coordinator = StorageCoordinatorClient(config)
-            var token: String? = null
+            var token: String? = try {
+                coordinatorTokenStore.read()
+            } catch (error: Exception) {
+                runtime.set(
+                    true,
+                    message = "Сохранённый токен координатора повреждён или недоступен. Узел не будет автоматически регистрироваться заново; требуется явное восстановление."
+                )
+                return@launch
+            }
             taskJob?.cancel()
             taskJob = serviceScope.launch {
                 while (isActive) {
