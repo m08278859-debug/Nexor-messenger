@@ -104,8 +104,8 @@ class DhtSignalingChannel(
     private companion object {
         const val PROTOCOL_NAME = "NEXOR_DHT_WEBRTC_V1"
         const val PROTOCOL_VERSION = 1
-        const val MAX_DESCRIPTION_UTF8_BYTES = 64 * 1024
-        const val MAX_SIGNAL_RECORD_UTF8_BYTES = 96 * 1024
+        const val MAX_DESCRIPTION_UTF8_BYTES = 24 * 1024
+        const val MAX_SIGNAL_RECORD_UTF8_BYTES = 48_000
         const val MAX_SIGNAL_AGE_MS = 10 * 60 * 1000L
     }
 }
