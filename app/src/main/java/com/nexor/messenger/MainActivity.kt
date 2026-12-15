@@ -1964,7 +1964,6 @@ private fun HomeScreen(
     }
     }
     }
-}
 
 
 private fun generateRoomToken(): String {
