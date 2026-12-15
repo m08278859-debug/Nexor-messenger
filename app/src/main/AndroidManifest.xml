@@ -14,6 +14,7 @@
         android:icon="@drawable/ic_nexter_logo"
         android:roundIcon="@drawable/ic_nexter_logo"
         android:allowBackup="false"
+        android:usesCleartextTraffic="false"
         android:label="Nexor Messenger"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
