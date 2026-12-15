@@ -35,6 +35,17 @@ This document distinguishes implemented prototype protections from unfinished wo
 - Signaling and peers can observe some network metadata; direct P2P may expose network addresses to the other peer.
 - The local admin password is only a local UI gate. It is not server-enforced authorization and can be bypassed on a modified or compromised device.
 
+## Additional modular limits now wired on the feature branch
+
+- Outgoing chat messages are limited to 60 per minute per active P2P session; incoming chat frames are limited to 120 per minute per session. Message bodies are capped at 4 KiB UTF-8.
+- Session-init, call-control and delivery-receipt control frames share a 60-per-minute inbound session limit.
+- P2P file-transfer frames are capped at 96 KiB UTF-8 and limited to 40 frames per second in each direction per active session.
+- The local storage node applies a 600-requests-per-minute per-client-IP limit before adding work to its bounded worker queue; excess requests receive HTTP 429. IP addresses are hashed before being used as limiter keys.
+- File manifest/chunk parsing checks frame size before JSON parsing; sanitized output names are checked against traversal and reserved path characters.
+- The sliding-window limiter uses monotonic elapsed time, rejects clock rollback, bounds tracked subjects, and has a regression test for the zero-time boundary.
+
+These controls are session/process-local and are not global abuse prevention. Their thresholds still require Android device and two-device network testing. They do not make the prototype production-ready or independently audited.
+
 ## Safe product claims
 
 Do not call Nexor anonymous, production-grade, or independently audited. Do not tell users their conversations are absolutely safe. Describe only the implemented cryptographic flow and its limitations. The current build is for controlled testing, not sensitive private conversations.
