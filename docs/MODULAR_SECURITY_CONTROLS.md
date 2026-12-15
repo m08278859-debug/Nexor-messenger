@@ -27,6 +27,7 @@ Use Android's monotonic SystemClock.elapsedRealtime() for nowMillis. The limiter
 - P2P file transfer: file frames are bounded to 96 KiB UTF-8 and limited to 40 frames/second in each direction per session. The transport also rejects binary and oversized WebRTC data-channel frames before UTF-8 decoding.
 - Local storage node: client IPs are hashed before tracking; requests are limited to 600/minute per IP before entering the worker queue. The limiter tracks at most 256 IP keys and returns HTTP 429 on overflow.
 - File transfer: filenames are sanitized and checked against traversal/reserved characters; manifest and chunk parsers reject oversized frames before JSON parsing.
+- DHT signaling: publication is limited to 10 attempts/minute and polling to 25 attempts/minute per channel instance; SDP is capped at 24 KiB UTF-8 and fetched signal records at 48,000 UTF-8 bytes to stay within the DHT record limit.
 
 These are process/session-local limits, not global account limits. They do not replace endpoint authentication, cryptographic verification, or server-side abuse controls. Thresholds require device and real-network testing to avoid blocking legitimate bulk transfers.
 
