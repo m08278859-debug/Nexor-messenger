@@ -389,7 +389,12 @@ private fun HomeScreen(
         }
     }
     LaunchedEffect(Unit) {
-        trustedContacts = withContext(Dispatchers.IO) { trustedContactStore.listAll() }
+        try {
+            trustedContacts = withContext(Dispatchers.IO) { trustedContactStore.listAll() }
+        } catch (error: Exception) {
+            // A corrupt or undecryptable trust record must be visible, not silently omitted.
+            contactTrustMessage = error.message ?: "Не удалось проверить сохранённые контакты. Данные не удалены."
+        }
     }
     LaunchedEffect(initialInviteId) {
         if (initialInviteId.isNotBlank()) {
