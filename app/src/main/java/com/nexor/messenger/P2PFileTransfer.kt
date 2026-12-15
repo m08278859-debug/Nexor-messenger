@@ -38,10 +38,12 @@ object P2PFileTransferProtocol {
         require(fileSize in 1..MAX_FILE_BYTES) { "Файл должен быть не больше 500 МБ." }
         require(transferId.matches(Regex("[a-f0-9-]{36}"))) { "Некорректный ID передачи." }
         require(sha256.matches(Regex("[a-f0-9]{64}"))) { "Некорректная SHA-256 сумма." }
+        val safeName = ChatAttachmentCodec.sanitizeFileName(fileName)
+        require(SecurityInputPolicy.isSafeFileName(safeName)) { "Некорректное имя файла." }
         val chunks = ((fileSize + CHUNK_BYTES - 1) / CHUNK_BYTES).toInt()
         return Manifest(
             transferId,
-            ChatAttachmentCodec.sanitizeFileName(fileName),
+            safeName,
             mimeType.takeIf { MIME_PATTERN.matches(it) } ?: "application/octet-stream",
             fileSize,
             chunks,
@@ -65,6 +67,9 @@ object P2PFileTransferProtocol {
         JSONObject().put("v", VERSION).put("kind", "file_complete").put("id", transferId).toString()
 
     fun decodeManifest(frame: String): Manifest {
+        require(SecurityInputPolicy.isBoundedUtf8(frame, MAX_MANIFEST_FRAME_BYTES)) {
+            "Описание файла превышает допустимый размер."
+        }
         val json = JSONObject(frame)
         require(json.getInt("v") == VERSION && json.getString("kind") == "file_manifest")
         return manifest(
@@ -74,6 +79,9 @@ object P2PFileTransferProtocol {
     }
 
     fun decodeChunk(frame: String): Triple<String, Int, ByteArray> {
+        require(SecurityInputPolicy.isBoundedUtf8(frame, MAX_CHUNK_FRAME_BYTES)) {
+            "Кадр части файла превышает допустимый размер."
+        }
         val json = JSONObject(frame)
         require(json.getInt("v") == VERSION && json.getString("kind") == "file_chunk")
         val bytes = Base64.getDecoder().decode(json.getString("data"))
@@ -81,6 +89,8 @@ object P2PFileTransferProtocol {
         return Triple(json.getString("id"), json.getInt("index"), bytes)
     }
 
+    private const val MAX_MANIFEST_FRAME_BYTES = 8 * 1024
+    private const val MAX_CHUNK_FRAME_BYTES = 96 * 1024
     private val MIME_PATTERN = Regex("[A-Za-z0-9.+-]{1,80}/[A-Za-z0-9.+-]{1,80}")
 }
 
@@ -161,6 +171,9 @@ class P2PFileTransferReceiver(private val directory: File) {
 
     @Synchronized
     fun accept(frame: String): File? {
+        require(SecurityInputPolicy.isBoundedUtf8(frame, 96 * 1024)) {
+            "Кадр передачи файла превышает допустимый размер."
+        }
         val json = JSONObject(frame)
         require(json.getInt("v") == 1)
         return when (json.getString("kind")) {
