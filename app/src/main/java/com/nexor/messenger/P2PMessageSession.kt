@@ -135,8 +135,9 @@ class P2PMessageSession(
         require(SecurityInputPolicy.isBoundedUtf8(plaintext, SecurityInputPolicy.MAX_DISPLAY_TEXT_UTF8_BYTES)) {
             "Сообщение превышает допустимый размер."
         }
-        check(outboundChatLimiter.allow(localUserId, monotonicClock())) {
-            "Слишком много сообщений. Подождите немного."
+        if (!outboundChatLimiter.allow(localUserId, monotonicClock())) {
+            listener.onMessageRejected("Слишком много сообщений. Подождите немного.")
+            return false
         }
         val record = LocalMessageRecord(
             messageId = UUID.randomUUID().toString(),
@@ -158,10 +159,11 @@ class P2PMessageSession(
         require(SecurityInputPolicy.isBoundedUtf8(frame, MAX_FILE_FRAME_UTF8_BYTES)) {
             "Кадр передачи файла превышает допустимый размер."
         }
-        check(outboundFileFrameLimiter.allow(localUserId, monotonicClock())) {
-            "Слишком высокая скорость отправки частей файла."
-        }
         val sessionId = olmSessionId ?: return false
+        if (!outboundFileFrameLimiter.allow(localUserId, monotonicClock())) {
+            listener.onMessageRejected("Слишком высокая скорость отправки частей файла.")
+            return false
+        }
         if (pendingFileTransferPlainFrame != frame) {
             if (pendingFileTransferPlainFrame != null) return false
             val payload = JSONObject().put("kind", "file_transfer").put("frame", frame).toString()
