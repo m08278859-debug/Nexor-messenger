@@ -41,6 +41,7 @@ This document distinguishes implemented prototype protections from unfinished wo
 - Session-init, call-control and delivery-receipt control frames share a 60-per-minute inbound session limit.
 - P2P file-transfer frames are capped at 96 KiB UTF-8 and limited to 40 frames per second in each direction per active session.
 - The local storage node applies a 600-requests-per-minute per-client-IP limit before adding work to its bounded worker queue; excess requests receive HTTP 429. IP addresses are hashed before being used as limiter keys.
+- DHT signaling publication is limited to 10/minute and polling to 25/minute per channel instance. SDP and fetched signal records have explicit UTF-8 byte caps that fit the current DHT record size limit.
 - File manifest/chunk parsing checks frame size before JSON parsing; sanitized output names are checked against traversal and reserved path characters.
 - The sliding-window limiter uses monotonic elapsed time, rejects clock rollback, bounds tracked subjects, and has a regression test for the zero-time boundary.
 
