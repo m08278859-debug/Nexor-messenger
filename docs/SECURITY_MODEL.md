@@ -7,6 +7,7 @@ This document distinguishes implemented prototype protections from unfinished wo
 - Local nickname and random profile ID; no phone number, email, or Google login.
 - Profile data encrypted with AES-256-GCM before storage in app-private preferences; the key is held by Android Keystore.
 - Android backup disabled.
+- Android `FLAG_SECURE` is enabled on the main activity to block ordinary screenshots, screen recording and recent-app previews; it cannot stop an external camera or a compromised/rooted device.
 - Trusted contact public-key bundles encrypted/authenticated locally with an Android Keystore AES-GCM key.
 - Message history encrypted at rest with an Android Keystore AES-GCM key.
 - HPKE message encryption using X25519 / HKDF-SHA256 / AES-256-GCM.
@@ -21,6 +22,7 @@ This document distinguishes implemented prototype protections from unfinished wo
 
 - This is not the Signal Protocol and does not implement Double Ratchet or a reviewed asynchronous key-agreement/prekey flow.
 - No independent security audit has been performed.
+- `FLAG_SECURE` is a privacy barrier, not a defense against malware, rooted devices, external cameras, or data copied by a recipient.
 - No verified two-device interoperability test has been recorded.
 - STUN-only WebRTC is configured; TURN fallback is not.
 - No persistent background connection or push notifications when the app is closed.
