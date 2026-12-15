@@ -69,6 +69,8 @@ class WebRtcP2PTransport(
     private var localVideoTrack: VideoTrack? = null
     private var videoSender: RtpSender? = null
     private var remoteVideoTrack: VideoTrack? = null
+    private var remoteAudioTrack: AudioTrack? = null
+    @Volatile private var audioCallActive = false
     private var localRenderer: SurfaceViewRenderer? = null
     private var remoteRenderer: SurfaceViewRenderer? = null
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
@@ -114,7 +116,10 @@ class WebRtcP2PTransport(
             override fun onDataChannel(channel: DataChannel) { attachDataChannel(channel) }
             override fun onRenegotiationNeeded() = Unit
             override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<org.webrtc.MediaStream>) {
-                (receiver.track() as? AudioTrack)?.setEnabled(true)
+                (receiver.track() as? AudioTrack)?.let { track ->
+                    remoteAudioTrack = track
+                    track.setEnabled(audioCallActive)
+                }
                 (receiver.track() as? VideoTrack)?.let { track ->
                     remoteVideoTrack = track
                     remoteRenderer?.let(track::addSink)
@@ -148,10 +153,6 @@ class WebRtcP2PTransport(
             track.setEnabled(true)
             val sender = peerConnection?.addTrack(track, listOf("nexor-audio"))
                 ?: throw IllegalStateException("Не удалось добавить аудиодорожку WebRTC.")
-            previousAudioMode = audioManager.mode
-            previousSpeakerphone = audioManager.isSpeakerphoneOn
-            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-            audioManager.isSpeakerphoneOn = true
             audioSource = source
             localAudioTrack = track
             audioSender = sender
@@ -166,16 +167,35 @@ class WebRtcP2PTransport(
     /** Create a fresh SDP offer containing the microphone track. */
     fun startAudioCall(): Boolean {
         if (closed || localAudioTrack == null) return false
-        createOffer()
-        listener.onStateChanged("AUDIO_OFFER_CREATED")
-        return true
+        return try {
+            if (!audioCallActive) {
+                previousAudioMode = audioManager.mode
+                previousSpeakerphone = audioManager.isSpeakerphoneOn
+                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                audioManager.isSpeakerphoneOn = true
+            }
+            audioCallActive = true
+            localAudioTrack?.setEnabled(true)
+            remoteAudioTrack?.setEnabled(true)
+            createOffer()
+            listener.onStateChanged("AUDIO_OFFER_CREATED")
+            true
+        } catch (error: Exception) {
+            endAudioCall()
+            listener.onStateChanged("AUDIO_START_FAILED: " + (error.message ?: "ошибка"))
+            false
+        }
     }
 
-    /** Stop local microphone capture without closing the chat data channel. */
+    /** Stop both local capture and remote playback, then restore the user's audio route. */
     fun endAudioCall() {
-        localAudioTrack?.setEnabled(false)
-        audioManager.mode = previousAudioMode ?: AudioManager.MODE_NORMAL
-        audioManager.isSpeakerphoneOn = previousSpeakerphone ?: false
+        audioCallActive = false
+        runCatching { localAudioTrack?.setEnabled(false) }
+        runCatching { remoteAudioTrack?.setEnabled(false) }
+        runCatching { audioManager.mode = previousAudioMode ?: AudioManager.MODE_NORMAL }
+        runCatching { audioManager.isSpeakerphoneOn = previousSpeakerphone ?: false }
+        previousAudioMode = null
+        previousSpeakerphone = null
         listener.onStateChanged("AUDIO_STOPPED")
     }
 
@@ -324,7 +344,7 @@ class WebRtcP2PTransport(
         dataChannel?.unregisterObserver()
         dataChannel?.close()
         dataChannel?.dispose()
-        localAudioTrack?.setEnabled(false)
+        endAudioCall()
         localAudioTrack?.dispose()
         audioSource?.dispose()
         stopVideoCapture()
