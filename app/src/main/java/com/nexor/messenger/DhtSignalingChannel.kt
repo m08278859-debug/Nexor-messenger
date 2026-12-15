@@ -19,9 +19,18 @@ class DhtSignalingChannel(
     private val trustedRemoteSigningPublicKeyJson: String
 ) {
     @Volatile private var lastAppliedDigest: String? = null
+    private val publishLimiter = SecuritySlidingWindowRateLimiter(10, 60_000L, 1)
+    private val pollLimiter = SecuritySlidingWindowRateLimiter(25, 60_000L, 1)
+    private val monotonicClock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
 
     fun publishLocalDescription(descriptionJson: String): Int {
-        require(descriptionJson.isNotBlank() && descriptionJson.length <= MAX_DESCRIPTION_CHARS)
+        require(descriptionJson.isNotBlank() &&
+            SecurityInputPolicy.isBoundedUtf8(descriptionJson, MAX_DESCRIPTION_UTF8_BYTES)) {
+            "WebRTC описание пустое или превышает допустимый размер."
+        }
+        check(publishLimiter.allow(localUserId, monotonicClock())) {
+            "Слишком часто публикуется DHT-сигнализация. Подождите немного."
+        }
         val payload = JSONObject()
             .put("version", PROTOCOL_VERSION)
             .put("senderId", localUserId)
@@ -51,9 +60,11 @@ class DhtSignalingChannel(
     }
 
     fun pollRemoteDescription(): String? {
+        if (!pollLimiter.allow(localUserId, monotonicClock())) return null
         val providers = discovery.find(remoteUserId)
         for (peer in providers) {
             val encoded = runCatching { discovery.resolveSignal(peer.peerId) }.getOrNull() ?: continue
+            if (!SecurityInputPolicy.isBoundedUtf8(encoded, MAX_SIGNAL_RECORD_UTF8_BYTES)) continue
             val record = runCatching { JSONObject(encoded) }.getOrNull() ?: continue
             if (record.optString("protocol") != PROTOCOL_NAME ||
                 record.optString("senderId") != remoteUserId ||
@@ -79,7 +90,8 @@ class DhtSignalingChannel(
                     body.getString("conversationId") != conversationId ||
                     System.currentTimeMillis() - createdAt !in 0..MAX_SIGNAL_AGE_MS) continue
                 val description = body.getString("description")
-                if (description.isBlank() || description.length > MAX_DESCRIPTION_CHARS) continue
+                if (description.isBlank() ||
+                    !SecurityInputPolicy.isBoundedUtf8(description, MAX_DESCRIPTION_UTF8_BYTES)) continue
                 lastAppliedDigest = digest
                 return description
             } catch (_: Exception) {
@@ -92,7 +104,8 @@ class DhtSignalingChannel(
     private companion object {
         const val PROTOCOL_NAME = "NEXOR_DHT_WEBRTC_V1"
         const val PROTOCOL_VERSION = 1
-        const val MAX_DESCRIPTION_CHARS = 40_000
+        const val MAX_DESCRIPTION_UTF8_BYTES = 64 * 1024
+        const val MAX_SIGNAL_RECORD_UTF8_BYTES = 96 * 1024
         const val MAX_SIGNAL_AGE_MS = 10 * 60 * 1000L
     }
 }
