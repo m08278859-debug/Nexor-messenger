@@ -52,6 +52,14 @@ These controls are session/process-local and are not global abuse prevention. Th
 Do not call Nexor anonymous, production-grade, or independently audited. Do not tell users their conversations are absolutely safe. Describe only the implemented cryptographic flow and its limitations. The current build is for controlled testing, not sensitive private conversations.
 
 
+## Strict storage-node HTTP parsing
+
+- The local node accepts only a small, explicit HTTP/1.1 request subset: GET, PUT and DELETE on exact known routes. Query strings, path traversal, unknown methods and non-canonical request targets are rejected.
+- Duplicate headers, malformed header names, control characters, transfer-encoding, content-encoding and Expect are rejected. This avoids ambiguous body framing and request-smuggling-style parser differences.
+- PUT requires one canonical bounded Content-Length. GET and DELETE cannot carry a non-empty request body.
+- Unit tests cover duplicate headers, unsupported framing, malformed paths and body-length edge cases.
+- The endpoint remains plain HTTP on the local network; this change hardens parsing but does not provide TLS or hide local-network metadata.
+
 ## Storage-node credential and request-authentication hardening
 
 - Local storage-node HMAC timestamps must be canonical 13-digit epoch-millisecond values and fall within a bounded clock-skew window. The range check avoids subtraction/absolute-value overflow on attacker-controlled integers.
