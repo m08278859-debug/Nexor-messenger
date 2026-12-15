@@ -43,7 +43,10 @@ class P2PMessageSession(
     private val remoteEd25519SigningKey =
         remoteOlmBundle.getString("ed25519_signing_key")
     private val peerIdentityFingerprint = PeerSessionIdentity.fingerprint(
-        remoteUserId, remoteCurve25519IdentityKey, remoteEd25519SigningKey
+        remoteUserId,
+        remoteCurve25519IdentityKey,
+        remoteEd25519SigningKey,
+        trustedRemoteSigningPublicKeyJson
     )
     private val restoredHandshake = sessionStore.loadPendingHandshake(conversationId)
     @Volatile private var olmSessionId: String? =
