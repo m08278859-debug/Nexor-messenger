@@ -78,8 +78,8 @@ class SecuritySlidingWindowRateLimiter(
         if (nowMillis < state.lastObservedTime) return false
         state.lastObservedTime = nowMillis
 
-        val cutoff = if (nowMillis >= windowMillis) nowMillis - windowMillis else 0L
-        while (state.timestamps.isNotEmpty() && state.timestamps.first() <= cutoff) {
+        while (state.timestamps.isNotEmpty() &&
+            nowMillis - state.timestamps.first() >= windowMillis) {
             state.timestamps.removeFirst()
         }
         if (state.timestamps.size >= maxRequests) return false
@@ -92,11 +92,11 @@ class SecuritySlidingWindowRateLimiter(
 
     @Synchronized
     private fun pruneExpired(nowMillis: Long) {
-        val cutoff = if (nowMillis >= windowMillis) nowMillis - windowMillis else 0L
         val iterator = windows.entries.iterator()
         while (iterator.hasNext()) {
             val state = iterator.next().value
-            while (state.timestamps.isNotEmpty() && state.timestamps.first() <= cutoff) {
+            while (state.timestamps.isNotEmpty() &&
+                nowMillis - state.timestamps.first() >= windowMillis) {
                 state.timestamps.removeFirst()
             }
             if (state.timestamps.isEmpty()) iterator.remove()
