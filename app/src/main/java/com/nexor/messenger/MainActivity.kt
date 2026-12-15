@@ -1207,7 +1207,8 @@ private fun HomeScreen(
                             val fingerprint = PeerSessionIdentity.fingerprint(
                                 contact.nexorId,
                                 bundle.getString("curve25519_identity_key"),
-                                bundle.getString("ed25519_signing_key")
+                                bundle.getString("ed25519_signing_key"),
+                                contact.signingPublicKeyJson
                             )
                             VodozemacSessionStore(appContext)
                                 .resetConversationForVerifiedPeerChange(activeConversationId, fingerprint)
