@@ -88,3 +88,16 @@ Do not call Nexor anonymous, production-grade, or independently audited. Do not 
 - The compatibility read API fails closed with MessageHistoryIntegrityException instead of silently presenting a partial history as complete.
 - This detects local history corruption or Keystore/key mismatch; it does not recover unreadable plaintext. Users should not uninstall or clear app data while an integrity warning is unresolved.
 - Automated JVM tests cover clean-read behavior and fail-closed reporting. Android device/Keystore invalidation tests remain outstanding.
+
+
+## Trusted contact identity-store hardening
+
+- Contact IDs are restricted to the shared safe-identifier policy before they are used for trusted-key file lookup or deletion.
+- Contact identity bundles are bounded by UTF-8 byte size, not character count, so multibyte text cannot bypass the input limit.
+- Trusted-contact records are size-bounded before file reads, must reside directly inside the app-private contact directory, and use canonical Base64 encoding for the sealed AES-GCM payload.
+- AES-GCM authentication failure, malformed records, missing Keystore keys and corrupt entries are reported as integrity errors. The app preserves the original files and does not create a replacement Keystore key when an existing contact record is present.
+- Listing contacts now fails visibly if any stored identity cannot be verified; it no longer silently hides unreadable or corrupt records.
+- Writes remain same-directory temporary-file commits with an fsync before rename. Key-change replacement still requires a separate explicit confirmation after fingerprint comparison.
+- JVM tests cover unsafe IDs, oversized multibyte bundles and identity round trips.
+
+These changes protect local identity records against malformed input, silent partial listings and accidental key replacement. They do not prove that a fingerprint belongs to a real person, protect a rooted/compromised phone, or replace a full encrypted-chat protocol review.
