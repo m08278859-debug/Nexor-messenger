@@ -66,7 +66,7 @@ class StorageNodeService : Service() {
                     server.start()
                     nodeServer = server
                     acquireCpuWakeLock()
-                    runtime.set(true, message = "Локальный узел запущен. Экран можно выключить; узел продолжит работу, пока Android не ограничит службу.")
+                    runtime.set(true, message = "Локальный узел запущен. Экран можно выключить; узел продолжит работу, пока Android не ограничит службу. " + DeviceCompatibility.userGuidance(applicationContext))
                     startCoordinatorHeartbeat(contribution, server)
                     getSystemService(NotificationManager::class.java)
                         .notify(NOTIFICATION_ID, notification("Узел активен · экран можно выключить · порт " + StorageNodeServer.DEFAULT_PORT))
