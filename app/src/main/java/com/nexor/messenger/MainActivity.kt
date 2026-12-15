@@ -1842,9 +1842,9 @@ private fun HomeScreen(
         Spacer(Modifier.height(16.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
-                Text("Резервная доставка при сбое P2P", fontWeight = FontWeight.SemiBold)
+                Text("Настройки телефонного узла", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
-                Text("HTTPS-адрес используется для регистрации телефонного узла в общем пуле Nexor и для служебной статистики координатора. Резервная очередь сообщений в строгом P2P-режиме пока не включена.")
+                Text("Эти настройки относятся только к регистрации телефонного узла. Они не используются для хранения или пересылки сообщений: отложенные сообщения остаются только на телефоне отправителя.")
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = fallbackRelayBaseUrl,
@@ -1867,27 +1867,27 @@ private fun HomeScreen(
                     onClick = {
                         try {
                             fallbackRelayConfigStore.save(FallbackRelayConfig(fallbackRelayBaseUrl.trim(), fallbackRelayToken.trim()))
-                            fallbackRelayStatus = "HTTPS-адрес и токен сохранены в Android Keystore. Узел сможет зарегистрироваться в координаторе; резервная очередь сообщений пока не используется."
+                            fallbackRelayStatus = "Настройки телефонного узла сохранены в Android Keystore. Сообщения через этот координатор не хранятся и не пересылаются."
                             p2pSession?.close()
                             p2pSession = null
-                            p2pStatus = "Переподключись для применения настроек резервной доставки."
+                            p2pStatus = "Переподключись для применения настроек телефонного узла."
                         } catch (error: Exception) {
                             fallbackRelayStatus = error.message ?: "Не удалось сохранить настройки."
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Сохранить резервные настройки") }
+                ) { Text("Сохранить настройки узла") }
                 OutlinedButton(
                     onClick = {
                         fallbackRelayConfigStore.clear()
                         fallbackRelayBaseUrl = ""
                         fallbackRelayToken = ""
-                        fallbackRelayStatus = "Резервная доставка отключена."
+                        fallbackRelayStatus = "Настройки телефонного узла очищены."
                         p2pSession?.close()
                         p2pSession = null
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Отключить резервную доставку") }
+                ) { Text("Очистить настройки узла") }
                 Text(fallbackRelayStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                 Spacer(Modifier.height(4.dp))
                 Text("Пока сервер не размещён и личные токены не выданы, функция не активна. Токен хранится с шифрованием Android Keystore; не отправляй его никому.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
