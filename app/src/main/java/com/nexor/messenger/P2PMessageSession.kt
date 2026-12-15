@@ -4,8 +4,6 @@ import android.content.Context
 import org.webrtc.SurfaceViewRenderer
 import org.json.JSONObject
 import java.util.UUID
-import java.security.MessageDigest
-import android.util.Base64
 
 /**
  * WebRTC transport backed by the vodozemac Olm ratchet.
@@ -23,7 +21,6 @@ class P2PMessageSession(
     private val replayGuard: MessageReplayGuard,
     private val historyStore: EncryptedMessageHistoryStore,
     private val listener: Listener,
-    fallbackRelayClient: FallbackRelayClient? = null,
     turnServerConfig: TurnServerConfig? = null,
     private val strictServerless: Boolean = false
 ) {
@@ -37,7 +34,6 @@ class P2PMessageSession(
         fun onAudioCallEnded() {}
     }
 
-    private val activeFallbackRelayClient = fallbackRelayClient
     private val activeTurnServerConfig = if (strictServerless) null else turnServerConfig
     private val olm = VodozemacCryptoCore(context)
     private val sessionStore = VodozemacSessionStore(context)
@@ -231,72 +227,20 @@ class P2PMessageSession(
         // WebRTC send() only means the local data channel accepted the bytes.
         // It is not a recipient delivery acknowledgement. Keep the encrypted
         // outbox record pending and retry the same authenticated frame.
+        // Offline messages never leave this device for server-side mailbox storage.
+        // A successful local data-channel write is only a transport attempt, not delivery.
         val acceptedByP2P = transport.sendText(encodedFrame)
-        val shouldUseFallback = !acceptedByP2P || (record.attemptCount >= FALLBACK_AFTER_ATTEMPTS && !record.fallbackQueued)
-        val queued = if (shouldUseFallback) {
-            try {
-                activeFallbackRelayClient?.enqueue(record.messageId, remoteUserId, encodedFrame) == true
-            } catch (error: Exception) {
-                listener.onMessageRejected("Резервная доставка пока недоступна: " + (error.message ?: "ошибка сети"))
-                false
-            }
-        } else false
-
         val now = System.currentTimeMillis()
         val attempt = prepared.attemptCount + 1
         historyStore.save(
             prepared.copy(
-                deliveryState = if (acceptedByP2P || queued) MessageDeliveryState.SENT_TO_TRANSPORT else MessageDeliveryState.PENDING,
+                deliveryState = if (acceptedByP2P) MessageDeliveryState.SENT_TO_TRANSPORT else MessageDeliveryState.PENDING,
                 attemptCount = attempt,
                 nextAttemptAtEpochMillis = now + P2PRetryPolicy.delayMillis(attempt),
-                fallbackQueued = record.fallbackQueued || queued
+                fallbackQueued = false
             )
         )
-        return acceptedByP2P || queued
-    }
-
-    /**
-     * Fetches temporary ciphertext while this chat is active. The relay copy is
-     * acknowledged only after Olm decryption, local persistence, and replay-guard
-     * registration have completed successfully.
-     */
-    @Synchronized
-    fun pollFallbackMailbox(): Int {
-        val relay = activeFallbackRelayClient ?: return 0
-        var processed = 0
-        relay.fetchMailbox().forEach { envelope ->
-            try {
-                val frameBytes = Base64.decode(envelope.ciphertextBase64, Base64.DEFAULT)
-                val digest = MessageDigest.getInstance("SHA-256")
-                    .digest(frameBytes)
-                    .joinToString("") { "%02x".format(it) }
-                require(digest == envelope.sha256) { "Резервное сообщение не прошло проверку целостности." }
-                val encoded = String(frameBytes, Charsets.UTF_8)
-                val processedKind = when (val frame = MessageWireFrameCodec.decode(encoded)) {
-                    is MessageWireFrame.Olm -> handleOlmMessage(frame.message)
-                    else -> throw IllegalArgumentException("В резервной очереди найден неподдерживаемый тип кадра.")
-                }
-                when {
-                    processedKind.startsWith("chat:") -> {
-                        val messageId = processedKind.removePrefix("chat:")
-                        require(envelope.id == messageId && replayGuard.contains(conversationId, messageId)) {
-                            "Полученное сообщение не совпадает с ID резервной записи."
-                        }
-                    }
-                    processedKind.startsWith("receipt:") -> {
-                        require(envelope.id.startsWith("receipt_")) {
-                            "ID резервной квитанции имеет неверный формат."
-                        }
-                    }
-                    else -> throw IllegalArgumentException("Резервная очередь содержит неподдерживаемый тип сообщения.")
-                }
-                require(relay.acknowledgePersisted(envelope)) { "Сервер не подтвердил удаление резервной копии." }
-                processed++
-            } catch (error: Exception) {
-                listener.onMessageRejected("Резервная доставка: " + (error.message ?: "ошибка обработки"))
-            }
-        }
-        return processed
+        return acceptedByP2P
     }
 
     @Synchronized
@@ -426,13 +370,9 @@ class P2PMessageSession(
         val encrypted = olm.encryptMessage(sessionId, payload)
         val frame = MessageWireFrameCodec.encodeOlm(encrypted)
         if (!transport.sendText(frame)) {
-            try {
-                // Receipts use a distinct relay envelope ID: the message ID already
-                // identifies the original sender's queued chat envelope.
-                activeFallbackRelayClient?.enqueue("receipt_${UUID.randomUUID()}", remoteUserId, frame)
-            } catch (error: Exception) {
-                listener.onMessageRejected("Не удалось отправить квитанцию доставки: " + (error.message ?: "ошибка сети"))
-            }
+            // The sender retries its locally stored message; duplicate detection
+            // causes this receipt to be regenerated on the next direct P2P attempt.
+            listener.onMessageRejected("Квитанция будет повторно отправлена при следующей P2P-попытке.")
         }
     }
 
@@ -455,7 +395,4 @@ class P2PMessageSession(
 
     fun close() = transport.close()
 
-    private companion object {
-        const val FALLBACK_AFTER_ATTEMPTS = 3
-    }
 }
