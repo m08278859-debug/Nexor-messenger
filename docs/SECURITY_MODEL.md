@@ -8,6 +8,9 @@ This document distinguishes implemented prototype protections from unfinished wo
 - Profile data encrypted with AES-256-GCM before storage in app-private preferences; the key is held by Android Keystore.
 - Android backup disabled.
 - Android `FLAG_SECURE` is enabled on the main activity to block ordinary screenshots, screen recording and recent-app previews; it cannot stop an external camera or a compromised/rooted device.
+- The active chat path uses vodozemac Olm sessions with a ratcheting message state; the recipient's one-time pre-key signature is verified before outbound session establishment. Message payloads are sent only over the encrypted WebRTC data channel.
+- The local storage-node endpoint authenticates each non-health request with HMAC-SHA256 over method, path, timestamp, nonce and body digest; it rejects stale/replayed requests, bounds concurrent work and nonce memory, and verifies chunk size plus SHA-256 before returning stored bytes.
+- Temporary chunk replacement uses a same-directory move so a failed replacement does not intentionally delete the previous stored block.
 - Trusted contact public-key bundles encrypted/authenticated locally with an Android Keystore AES-GCM key.
 - Message history encrypted at rest with an Android Keystore AES-GCM key.
 - HPKE message encryption using X25519 / HKDF-SHA256 / AES-256-GCM.
@@ -20,12 +23,12 @@ This document distinguishes implemented prototype protections from unfinished wo
 
 ## Important limitations
 
-- This is not the Signal Protocol and does not implement Double Ratchet or a reviewed asynchronous key-agreement/prekey flow.
+- Nexor uses vodozemac Olm ratcheting, but it is not the Signal application protocol and has not had an independent protocol review. The current contact pre-key bundle and manual fingerprint-verification flow are experimental.
 - No independent security audit has been performed.
 - `FLAG_SECURE` is a privacy barrier, not a defense against malware, rooted devices, external cameras, or data copied by a recipient.
 - No verified two-device interoperability test has been recorded.
-- STUN-only WebRTC is configured; TURN fallback is not.
-- No persistent background connection or push notifications when the app is closed.
+- WebRTC uses STUN for direct connectivity; TURN fallback is not configured. Direct P2P can expose network addresses to the peer. The local storage-node endpoint uses HTTP on the local network, not TLS; HMAC authenticates requests and the endpoint stores opaque ciphertext chunks, but local-network metadata is not encrypted in transit.
+- No persistent background chat connection or push notifications when the app is closed. Messages remain in the sender's encrypted local outbox until a direct P2P connection is available.
 - No offline mailbox/store-and-forward.
 - Attachments are limited to 96 KiB; no large-file transfer or chunk resume.
 - Contact identity is manually exchanged and verified by comparing a full fingerprint through a separate trusted channel. The app does not independently prove a person's real-world identity.
