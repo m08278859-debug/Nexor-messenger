@@ -1931,8 +1931,8 @@ private fun HomeScreen(
                 StatusLine("Ключ профиля", "Android Keystore")
                 StatusLine("WebRTC P2P-транспорт", "Интегрирован; тест двух устройств нужен")
                 StatusLine("Подтверждения и повторы", "Реализованы; тест двух устройств нужен")
-                StatusLine("Шифрование сообщений", "HPKE-прототип; E2EE не подтверждено")
-                StatusLine("vodozemac Olm / Double Ratchet", "Экспериментальное ядро; не подключено к чатам")
+                StatusLine("Шифрование сообщений", "Olm ratchet поверх P2P; тест двух устройств нужен")
+                StatusLine("vodozemac Olm / Double Ratchet", "Подключено к активному P2P-чату; экспериментально")
                 StatusLine("Проверка ключа контакта", "Ручная сверка отпечатка")
                 StatusLine("Вложения", "До 96 КБ")
                 StatusLine("Уведомления", "Только при активной сессии")
@@ -1957,7 +1957,7 @@ private fun HomeScreen(
                     Text("Лицензия: Apache License 2.0.")
                     Text("Исходный проект: https://github.com/matrix-org/vodozemac")
                     Text("Текст лицензии включён в пакет проекта: LICENSES/Apache-2.0.txt.")
-                    Text("Статус интеграции: Rust JNI-библиотеки собраны для arm64-v8a и x86_64; Kotlin-фасад и Android Keystore подключены. Активный P2P-чат пока не переведён на vodozemac.")
+                    Text("Статус интеграции: Rust JNI-библиотеки собраны для arm64-v8a и x86_64; Kotlin-фасад и Android Keystore подключены. Активный P2P-чат использует Olm ratchet; совместимость двух независимых устройств ещё нужно проверить.")
                     Button(
                         onClick = {
                             vodozemacRuntimeStatus = "Проверяю нативный модуль…"
