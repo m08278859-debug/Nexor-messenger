@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.view.WindowManager
 import android.provider.OpenableColumns
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -61,6 +62,8 @@ import java.security.SecureRandom
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Hide chat/profile content from screenshots, screen recording and Android recents previews.
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         createNexorNotificationChannel(applicationContext)
         val store = LocalProfileStore(applicationContext)
         migrateLegacyProfile(store)
