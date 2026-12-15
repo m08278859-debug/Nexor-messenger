@@ -27,7 +27,12 @@ class FallbackRelayClient(baseUrl: String, private val bearerToken: String) {
         require(bearerToken.length in 32..512)
     }
 
-    fun enqueue(messageId: String, recipientId: String, encryptedFrame: String): Boolean {
+    fun enqueue(
+        messageId: String,
+        recipientId: String,
+        encryptedFrame: String,
+        scheduledAtEpochMillis: Long? = null
+    ): Boolean {
         require(messageId.isNotBlank() && recipientId.isNotBlank())
         val bytes = encryptedFrame.toByteArray(Charsets.UTF_8)
         val body = JSONObject()
@@ -35,9 +40,10 @@ class FallbackRelayClient(baseUrl: String, private val bearerToken: String) {
             .put("recipientId", recipientId)
             .put("ciphertextBase64", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
             .put("expiresAt", System.currentTimeMillis() + 7L * 24L * 60L * 60L * 1000L)
+            .apply { if (scheduledAtEpochMillis != null) put("scheduledAt", scheduledAtEpochMillis) }
             .toString()
         val response = execute(
-            Request.Builder().url("$root/v1/envelopes")
+            Request.Builder().url("$root/v1/storage/objects")
                 .post(body.toRequestBody(JSON)).build()
         )
         return response.use {
@@ -47,18 +53,33 @@ class FallbackRelayClient(baseUrl: String, private val bearerToken: String) {
     }
 
     fun fetchMailbox(): List<FallbackRelayEnvelope> {
-        val response = execute(Request.Builder().url("$root/v1/mailbox").get().build())
-        return response.use {
-            if (!it.isSuccessful) throw IllegalStateException("Не удалось получить резервную очередь (HTTP ${it.code}).")
-            val json = JSONObject(it.body?.string().orEmpty())
-            val array = json.optJSONArray("envelopes")
+        val mailboxResponse = execute(Request.Builder().url("$root/v1/storage/mailbox").get().build())
+        val objects = mailboxResponse.use {
+            if (!it.isSuccessful) throw IllegalStateException("Не удалось получить очередь общего хранилища (HTTP ${it.code}).")
+            val array = JSONObject(it.body?.string().orEmpty()).optJSONArray("objects")
             if (array == null) emptyList()
             else (0 until array.length()).mapNotNull { index ->
                 val item = array.optJSONObject(index) ?: return@mapNotNull null
-                val id = item.optString("id")
+                item.optString("id").takeIf { id -> id.isNotBlank() }
+            }
+        }
+        return objects.mapNotNull { id ->
+            // This starts retrieval tasks on the community nodes. The next mailbox poll
+            // returns the complete ciphertext after the nodes have uploaded all blocks.
+            val startResponse = execute(Request.Builder().url("$root/v1/storage/objects/$id").get().build())
+            startResponse.use {
+                if (!it.isSuccessful && it.code != 202) {
+                    throw IllegalStateException("Не удалось запросить сообщение из общего хранилища (HTTP ${it.code}).")
+                }
+            }
+            val downloadResponse = execute(Request.Builder().url("$root/v1/storage/objects/$id/download").get().build())
+            downloadResponse.use {
+                if (it.code == 202) return@mapNotNull null
+                if (!it.isSuccessful) throw IllegalStateException("Не удалось собрать сообщение из блоков (HTTP ${it.code}).")
+                val item = JSONObject(it.body?.string().orEmpty())
                 val ciphertext = item.optString("ciphertextBase64")
                 val digest = item.optString("sha256")
-                if (id.isBlank() || ciphertext.isBlank() || digest.isBlank()) null
+                if (ciphertext.isBlank() || digest.isBlank()) null
                 else FallbackRelayEnvelope(id, ciphertext, digest)
             }
         }
@@ -71,10 +92,10 @@ class FallbackRelayClient(baseUrl: String, private val bearerToken: String) {
             .put("sha256", envelope.sha256)
             .toString()
         val response = execute(
-            Request.Builder().url("$root/v1/envelopes/${envelope.id}/ack")
+            Request.Builder().url("$root/v1/storage/objects/${envelope.id}/ack")
                 .post(body.toRequestBody(JSON)).build()
         )
-        return response.use { it.code == 200 || it.code == 404 }
+        return response.use { it.code == 200 || it.code == 202 || it.code == 404 }
     }
 
     private fun execute(request: Request): okhttp3.Response {

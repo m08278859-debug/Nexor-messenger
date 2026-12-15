@@ -1,7 +1,10 @@
 import { createServer } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
+import os from "node:os";
+import { createStorageNodeRegistry, normalizeStorageRole } from "./storage-node-registry.mjs";
+import { createStorageNodeTransfer } from "./storage-node-transfer.mjs";
 import { createB2ClientFromEnv, createB2Storage } from "./b2-storage.mjs";
-import { validateEnvelope, DEFAULT_TTL_SECONDS, FREE_TIER_STORAGE_BYTES, MAX_ENVELOPE_BYTES } from "./queue-policy.mjs";
+import { validateEnvelope, validateDeliveryWindow, createFixedWindowRateLimiter, DEFAULT_TTL_SECONDS, FREE_TIER_STORAGE_BYTES, MAX_ENVELOPE_BYTES } from "./queue-policy.mjs";
 import { Pool } from "pg";
 
 const MAX_BODY_BYTES = MAX_ENVELOPE_BYTES * 4 / 3 + 64 * 1024;
@@ -25,9 +28,32 @@ function loadUsers(raw = process.env.NEXOR_RELAY_USERS_JSON ?? "") {
   return users;
 }
 
+function loadRoles(raw = process.env.NEXOR_RELAY_ROLES_JSON ?? "") {
+  if (!raw) return new Map();
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("NEXOR_RELAY_ROLES_JSON must map user IDs to ADMIN or MODERATOR");
+  }
+  const roles = new Map();
+  for (const [userId, roleValue] of Object.entries(parsed)) {
+    const role = normalizeStorageRole(roleValue);
+    if (!USER_PATTERN.test(userId) || !["ADMIN", "MODERATOR"].includes(role)) {
+      throw new Error("Invalid elevated relay role configuration");
+    }
+    roles.set(userId, role);
+  }
+  return roles;
+}
+
 function readBearer(request) {
   const header = request.headers.authorization ?? "";
   const match = /^Bearer ([A-Za-z0-9._~-]{32,512})$/.exec(header);
+  return match?.[1] ?? null;
+}
+
+function readNodeBearer(request) {
+  const header = request.headers.authorization ?? "";
+  const match = /^Node ([A-Za-z0-9._~-]{32,512})$/.exec(header);
   return match?.[1] ?? null;
 }
 
@@ -78,8 +104,68 @@ function decodeBase64(value) {
   return Buffer.from(value, "base64");
 }
 
-export function createRelayServer({ storage, pool, users, now = () => Date.now() }) {
+export function createRelayServer({ storage, pool, users, roles = new Map(), storageNodes = null, now = () => Date.now() }) {
   if (!storage || !pool || !users) throw new TypeError("storage, PostgreSQL pool, and user token map are required");
+  const nodeRegistry = storageNodes ?? createStorageNodeRegistry({ pool, roles, now });
+  // Rate-limit unauthenticated traffic before routing, including health checks and node endpoints.
+  // Use the socket peer address; never trust caller-supplied X-Forwarded-For headers here.
+  const allowIpRequest = createFixedWindowRateLimiter({ limit: 300, windowMs: 60_000, maxKeys: 20_000, now });
+  const allowUserRequest = createFixedWindowRateLimiter({ limit: 120, windowMs: 60_000, maxKeys: 10_000, now });
+  const nodeTransfer = createStorageNodeTransfer({ pool, registry: nodeRegistry, users, authenticate, readJson, send, allowRequest: allowUserRequest, now });
+
+  const metricsStartedAt = Date.now();
+  const metricsCpuStarted = process.cpuUsage();
+  const metrics = { requests: 0, requestBytes: 0, responseBytes: 0, errors5xx: 0 };
+  function sendTracked(response, status, payload) {
+    const body = JSON.stringify(payload);
+    metrics.responseBytes += Buffer.byteLength(body);
+    if (status >= 500) metrics.errors5xx += 1;
+    response.writeHead(status, {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    });
+    response.end(body);
+  }
+  function serverMetrics() {
+    const elapsedMs = Math.max(1, Date.now() - metricsStartedAt);
+    const cpu = process.cpuUsage(metricsCpuStarted);
+    const cpuPercent = ((cpu.user + cpu.system) / 1000 / elapsedMs) * 100;
+    const totalMemory = os.totalmem();
+    const freeMemory = os.freemem();
+    return {
+      sampledAt: new Date().toISOString(),
+      uptimeSeconds: Math.floor(process.uptime()),
+      process: {
+        pid: process.pid,
+        cpuPercent: Number(cpuPercent.toFixed(2)),
+        rssBytes: process.memoryUsage().rss,
+        heapUsedBytes: process.memoryUsage().heapUsed,
+        heapTotalBytes: process.memoryUsage().heapTotal,
+        externalBytes: process.memoryUsage().external
+      },
+      host: {
+        platform: process.platform,
+        architecture: process.arch,
+        cpuCores: os.cpus().length,
+        loadAverage: os.loadavg().map(value => Number(value.toFixed(2))),
+        totalMemoryBytes: totalMemory,
+        freeMemoryBytes: freeMemory,
+        usedMemoryBytes: totalMemory - freeMemory
+      },
+      database: {
+        totalConnections: Number.isFinite(pool.totalCount) ? pool.totalCount : null,
+        idleConnections: Number.isFinite(pool.idleCount) ? pool.idleCount : null,
+        waitingRequests: Number.isFinite(pool.waitingCount) ? pool.waitingCount : null
+      },
+      traffic: {
+        requests: metrics.requests,
+        requestBytesFromContentLength: metrics.requestBytes,
+        responseBytes: metrics.responseBytes,
+        serverErrors5xx: metrics.errors5xx
+      }
+    };
+  }
 
   async function migrate() {
     await pool.query(`
@@ -90,14 +176,18 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
         size_bytes BIGINT NOT NULL CHECK (size_bytes > 0),
         sha256 CHAR(64) NOT NULL,
         expires_at TIMESTAMPTZ NOT NULL,
+        deliver_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         status VARCHAR(16) NOT NULL CHECK (status IN ('uploading','ready')),
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE relay_envelopes ADD COLUMN IF NOT EXISTS deliver_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
       CREATE INDEX IF NOT EXISTS relay_mailbox_idx
-        ON relay_envelopes(recipient_id, status, expires_at);
+        ON relay_envelopes(recipient_id, status, deliver_at, expires_at);
       CREATE INDEX IF NOT EXISTS relay_expiry_idx
         ON relay_envelopes(expires_at);
     `);
+    await nodeRegistry.migrate();
+    await nodeTransfer.migrate();
   }
 
   async function enqueue(senderId, body) {
@@ -110,12 +200,15 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
       throw Object.assign(new Error("Recipient is not provisioned for fallback delivery"), { status: 404 });
     }
     const ciphertext = decodeBase64(body?.ciphertextBase64);
-    const expiresAt = Number(body?.expiresAt ?? (now() + DEFAULT_TTL_SECONDS * 1000));
-    if (expiresAt > now() + DEFAULT_TTL_SECONDS * 1000) {
+    const currentTime = now();
+    const expiresAt = Number(body?.expiresAt ?? (currentTime + DEFAULT_TTL_SECONDS * 1000));
+    const scheduledAt = Number(body?.scheduledAt ?? currentTime);
+    if (expiresAt > currentTime + DEFAULT_TTL_SECONDS * 1000) {
       throw Object.assign(new Error("Expiry exceeds the configured seven-day TTL"), { status: 400 });
     }
     try {
-      validateEnvelope({ id, ciphertext, expiresAt }, now());
+      validateEnvelope({ id, ciphertext, expiresAt }, currentTime);
+      validateDeliveryWindow({ scheduledAt, expiresAt }, currentTime);
     } catch (error) {
       error.status = 400;
       throw error;
@@ -126,10 +219,11 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
     try {
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(781923104)");
-      const prior = await client.query("SELECT sender_id, recipient_id, sha256, status FROM relay_envelopes WHERE id=$1", [id]);
+      const prior = await client.query("SELECT sender_id, recipient_id, sha256, status, deliver_at FROM relay_envelopes WHERE id=$1", [id]);
       if (prior.rowCount) {
         const row = prior.rows[0];
-        if (row.sender_id !== senderId || row.recipient_id !== recipientId || row.sha256 !== sha256) {
+        if (row.sender_id !== senderId || row.recipient_id !== recipientId || row.sha256 !== sha256 ||
+            new Date(row.deliver_at).getTime() !== scheduledAt) {
           throw Object.assign(new Error("Message ID collision"), { status: 409 });
         }
         await client.query("COMMIT");
@@ -145,8 +239,8 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
         throw Object.assign(new Error("Temporary fallback storage is full; keep the local pending message"), { status: 507 });
       }
       await client.query(
-        "INSERT INTO relay_envelopes(id,sender_id,recipient_id,size_bytes,sha256,expires_at,status) VALUES($1,$2,$3,$4,$5,to_timestamp($6 / 1000.0),'uploading')",
-        [id, senderId, recipientId, ciphertext.byteLength, sha256, expiresAt]
+        "INSERT INTO relay_envelopes(id,sender_id,recipient_id,size_bytes,sha256,expires_at,deliver_at,status) VALUES($1,$2,$3,$4,$5,to_timestamp($6 / 1000.0),to_timestamp($7 / 1000.0),'uploading')",
+        [id, senderId, recipientId, ciphertext.byteLength, sha256, expiresAt, scheduledAt]
       );
       await client.query("COMMIT");
       reserved = true;
@@ -167,16 +261,17 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
         throw error;
       }
     }
-    return { id, queued: true, duplicate: false, sha256 };
+    return { id, queued: true, duplicate: false, sha256, scheduledAt };
   }
 
   async function fetchEnvelope(recipientId, id) {
     const row = await pool.query(
-      "SELECT id,sha256,expires_at FROM relay_envelopes WHERE id=$1 AND recipient_id=$2 AND status='ready'",
+      "SELECT id,sha256,expires_at,deliver_at FROM relay_envelopes WHERE id=$1 AND recipient_id=$2 AND status='ready'",
       [id, recipientId]
     );
     if (!row.rowCount) return null;
     const item = row.rows[0];
+    if (new Date(item.deliver_at).getTime() > now()) return null;
     if (new Date(item.expires_at).getTime() <= now()) {
       await storage.deleteEnvelope(id);
       await pool.query("DELETE FROM relay_envelopes WHERE id=$1", [id]);
@@ -209,19 +304,6 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
     return true;
   }
 
-  const requestWindows = new Map();
-  function withinRateLimit(userId) {
-    const timestamp = now();
-    const window = requestWindows.get(userId);
-    if (!window || timestamp - window.startedAt >= 60_000) {
-      requestWindows.set(userId, { startedAt: timestamp, count: 1 });
-      return true;
-    }
-    if (window.count >= 120) return false;
-    window.count += 1;
-    return true;
-  }
-
   async function cleanupExpired() {
     const expired = await pool.query(
       "SELECT id FROM relay_envelopes WHERE expires_at <= NOW() OR (status='uploading' AND created_at < NOW() - INTERVAL '10 minutes') LIMIT 100"
@@ -237,23 +319,69 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
     return expired.rowCount;
   }
 
-  const server = createServer(async (request, response) => {
+  const server = createServer({ headersTimeout: 10_000, requestTimeout: 60_000, keepAliveTimeout: 5_000, maxHeaderSize: 16 * 1024 }, async (request, response) => {
     try {
+      const clientAddress = request.socket.remoteAddress ?? "unknown";
+      if (!allowIpRequest(clientAddress)) return sendTracked(response, 429, { error: "Rate limit exceeded" });
       const url = new URL(request.url ?? "/", "http://localhost");
+      if (await nodeTransfer.handle(request, response)) return;
       if (request.method === "GET" && url.pathname === "/health") {
-        return send(response, 200, { ok: true, service: "nexor-p2p-fallback" });
+        return sendTracked(response, 200, { ok: true, service: "nexor-p2p-fallback" });
       }
+      if (request.method === "POST" && url.pathname === "/v1/storage/nodes/heartbeat") {
+        const nodeToken = readNodeBearer(request);
+        if (!nodeToken) return sendTracked(response, 401, { error: "Unauthorized node" });
+        const heartbeat = await nodeRegistry.heartbeat(nodeToken, await readJson(request));
+        return sendTracked(response, 200, { node: heartbeat });
+      }
+
       const userId = authenticate(request, users);
-      if (!userId) return send(response, 401, { error: "Unauthorized" });
-      if (!withinRateLimit(userId)) return send(response, 429, { error: "Rate limit exceeded" });
+      if (!userId) return sendTracked(response, 401, { error: "Unauthorized" });
+      if (!allowUserRequest(userId)) return sendTracked(response, 429, { error: "Rate limit exceeded" });
+      if (request.method === "GET" && url.pathname === "/v1/admin/metrics") {
+        if (normalizeStorageRole(roles.get(userId)) !== "ADMIN") {
+          return sendTracked(response, 403, { error: "Administrator access required" });
+        }
+        return sendTracked(response, 200, serverMetrics());
+      }
+      if (request.method === "POST" && url.pathname === "/v1/storage/nodes/register") {
+        const result = await nodeRegistry.register(userId, await readJson(request));
+        return sendTracked(response, 201, result);
+      }
+      if (request.method === "POST" && url.pathname === "/v1/storage/placements") {
+        const body = await readJson(request);
+        if (!Number.isSafeInteger(body?.requiredBytes) || body.requiredBytes <= 0 || body.requiredBytes > MAX_ENVELOPE_BYTES) {
+          return sendTracked(response, 400, { error: "requiredBytes is outside the supported encrypted-message size limit" });
+        }
+        const placement = await nodeRegistry.reservePlacement(userId, body.requiredBytes);
+        return placement
+          ? sendTracked(response, 201, placement)
+          : sendTracked(response, 507, { error: "Insufficient online community storage capacity" });
+      }
+      const placementMatch = /^\/v1\/storage\/placements\/([a-f0-9-]{36})$/.exec(url.pathname);
+      if (request.method === "DELETE" && placementMatch) {
+        const released = await nodeRegistry.releaseReservation(userId, placementMatch[1]);
+        return sendTracked(response, released ? 200 : 404, { released });
+      }
+      if (request.method === "GET" && (url.pathname === "/v1/storage/stats" || url.pathname === "/v1/storage/nodes")) {
+        const role = normalizeStorageRole(roles.get(userId));
+        if (role !== "ADMIN" && role !== "MODERATOR") return sendTracked(response, 403, { error: "Moderator or administrator access required" });
+        if (url.pathname === "/v1/storage/stats") return sendTracked(response, 200, await nodeRegistry.stats());
+        return sendTracked(response, 200, { nodes: await nodeRegistry.listNodes() });
+      }
+      const revokeMatch = /^\/v1\/storage\/nodes\/([a-zA-Z0-9_-]{8,128})$/.exec(url.pathname);
+      if (request.method === "DELETE" && revokeMatch) {
+        const revoked = await nodeRegistry.revoke(userId, revokeMatch[1]);
+        return sendTracked(response, revoked ? 200 : 404, { revoked });
+      }
 
       if (request.method === "POST" && url.pathname === "/v1/envelopes") {
         const result = await enqueue(userId, await readJson(request));
-        return send(response, result.duplicate ? 200 : 202, result);
+        return sendTracked(response, result.duplicate ? 200 : 202, result);
       }
       if (request.method === "GET" && url.pathname === "/v1/mailbox") {
         const rows = await pool.query(
-          "SELECT id FROM relay_envelopes WHERE recipient_id=$1 AND status='ready' AND expires_at>NOW() ORDER BY created_at ASC LIMIT $2",
+          "SELECT id FROM relay_envelopes WHERE recipient_id=$1 AND status='ready' AND deliver_at<=NOW() AND expires_at>NOW() ORDER BY deliver_at ASC, created_at ASC LIMIT $2",
           [userId, MAX_BATCH]
         );
         const envelopes = [];
@@ -261,23 +389,23 @@ export function createRelayServer({ storage, pool, users, now = () => Date.now()
           const item = await fetchEnvelope(userId, row.id);
           if (item) envelopes.push(item);
         }
-        return send(response, 200, { envelopes });
+        return sendTracked(response, 200, { envelopes });
       }
       const itemMatch = /^\/v1\/envelopes\/([a-zA-Z0-9_-]{16,128})$/.exec(url.pathname);
       if (request.method === "GET" && itemMatch) {
         const item = await fetchEnvelope(userId, itemMatch[1]);
-        return item ? send(response, 200, item) : send(response, 404, { error: "Not found" });
+        return item ? sendTracked(response, 200, item) : sendTracked(response, 404, { error: "Not found" });
       }
       const ackMatch = /^\/v1\/envelopes\/([a-zA-Z0-9_-]{16,128})\/ack$/.exec(url.pathname);
       if (request.method === "POST" && ackMatch) {
         const deleted = await acknowledge(userId, ackMatch[1], await readJson(request));
-        return send(response, deleted ? 200 : 404, { deleted });
+        return sendTracked(response, deleted ? 200 : 404, { deleted });
       }
-      return send(response, 404, { error: "Not found" });
+      return sendTracked(response, 404, { error: "Not found" });
     } catch (error) {
       const status = Number.isInteger(error?.status) ? error.status : 500;
       if (status >= 500) process.stderr.write(`relay_error status=${status}\n`);
-      return send(response, status, { error: status >= 500 ? "Relay temporarily unavailable" : error.message });
+      return sendTracked(response, status, { error: status >= 500 ? "Relay temporarily unavailable" : error.message });
     }
   });
 
@@ -296,7 +424,9 @@ if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
     bucket: process.env.B2_BUCKET
   });
   const users = loadUsers();
-  const app = createRelayServer({ storage, pool, users });
+  const roles = loadRoles();
+  const storageNodes = createStorageNodeRegistry({ pool, roles });
+  const app = createRelayServer({ storage, pool, users, roles, storageNodes });
   await app.migrate();
   const interval = setInterval(() => app.cleanupExpired().catch(() => {}), 60_000);
   app.server.listen(Number(process.env.PORT || 8080), process.env.HOST || "0.0.0.0");

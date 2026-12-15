@@ -3,7 +3,6 @@ package com.nexor.messenger
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.nio.charset.StandardCharsets
-import java.util.Base64
 
 /**
  * Signed ciphertext envelope. Signature covers every routing/identity field and the
@@ -23,11 +22,7 @@ data class SignedEncryptedMessage(
     val signatureBase64: String
 ) {
     fun verifySender(senderSigningPublicKeyJson: String) {
-        MessageSigningIdentity.verify(
-            senderSigningPublicKeyJson,
-            signedBytes(),
-            signatureBase64
-        )
+        MessageSigningIdentity.verify(senderSigningPublicKeyJson, signedBytes(), signatureBase64)
     }
 
     fun verifyAndDecrypt(
@@ -46,12 +41,18 @@ data class SignedEncryptedMessage(
 
     internal fun signedBytes(): ByteArray {
         require(version == CURRENT_VERSION) { "Unsupported message version" }
-        require(messageId.isNotBlank() && senderId.isNotBlank()) { "Message identity is required" }
-        require(recipientId.isNotBlank() && conversationId.isNotBlank()) {
-            "Recipient and conversation are required"
-        }
         require(createdAtEpochMillis > 0L) { "Message timestamp is invalid" }
+        requireBoundedField(messageId, MAX_MESSAGE_ID_BYTES, "Message ID")
+        requireBoundedField(senderId, MAX_PARTICIPANT_ID_BYTES, "Sender ID")
+        requireBoundedField(recipientId, MAX_PARTICIPANT_ID_BYTES, "Recipient ID")
+        requireBoundedField(conversationId, MAX_CONVERSATION_ID_BYTES, "Conversation ID")
         require(ciphertextBase64.isNotBlank()) { "Ciphertext is required" }
+        require(ciphertextBase64.length <= MAX_CIPHERTEXT_BASE64_CHARS) {
+            "Ciphertext exceeds the maximum supported size"
+        }
+        require(signatureBase64.length <= MAX_SIGNATURE_BASE64_CHARS) {
+            "Signature exceeds the maximum supported size"
+        }
 
         val output = ByteArrayOutputStream()
         DataOutputStream(output).use { data ->
@@ -68,6 +69,11 @@ data class SignedEncryptedMessage(
 
     companion object {
         const val CURRENT_VERSION = 1
+        private const val MAX_MESSAGE_ID_BYTES = 128
+        private const val MAX_PARTICIPANT_ID_BYTES = 128
+        private const val MAX_CONVERSATION_ID_BYTES = 256
+        private const val MAX_CIPHERTEXT_BASE64_CHARS = 240 * 1024
+        private const val MAX_SIGNATURE_BASE64_CHARS = 512
 
         fun create(
             messageId: String,
@@ -81,9 +87,7 @@ data class SignedEncryptedMessage(
         ): SignedEncryptedMessage {
             require(plaintext.isNotEmpty()) { "Message cannot be empty" }
             val ciphertext = MessageCryptoIdentity.encryptFor(
-                recipientEncryptionPublicKeyJson,
-                plaintext,
-                conversationId
+                recipientEncryptionPublicKeyJson, plaintext, conversationId
             )
             val unsigned = SignedEncryptedMessage(
                 version = CURRENT_VERSION,
@@ -96,6 +100,13 @@ data class SignedEncryptedMessage(
                 signatureBase64 = ""
             )
             return unsigned.copy(signatureBase64 = senderSigningIdentity.sign(unsigned.signedBytes()))
+        }
+
+        private fun requireBoundedField(value: String, maxBytes: Int, label: String) {
+            require(value.isNotBlank()) { "$label is required" }
+            require(value.toByteArray(StandardCharsets.UTF_8).size <= maxBytes) {
+                "$label exceeds the maximum supported length"
+            }
         }
 
         private fun writeField(data: DataOutputStream, value: String) {

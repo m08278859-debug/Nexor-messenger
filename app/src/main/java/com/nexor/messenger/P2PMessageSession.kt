@@ -4,8 +4,6 @@ import android.content.Context
 import org.webrtc.SurfaceViewRenderer
 import org.json.JSONObject
 import java.util.UUID
-import java.security.MessageDigest
-import android.util.Base64
 
 /**
  * WebRTC transport backed by the vodozemac Olm ratchet.
@@ -23,7 +21,6 @@ class P2PMessageSession(
     private val replayGuard: MessageReplayGuard,
     private val historyStore: EncryptedMessageHistoryStore,
     private val listener: Listener,
-    fallbackRelayClient: FallbackRelayClient? = null,
     turnServerConfig: TurnServerConfig? = null,
     private val strictServerless: Boolean = false
 ) {
@@ -37,19 +34,44 @@ class P2PMessageSession(
         fun onAudioCallEnded() {}
     }
 
-    private val activeFallbackRelayClient = if (strictServerless) null else fallbackRelayClient
     private val activeTurnServerConfig = if (strictServerless) null else turnServerConfig
     private val olm = VodozemacCryptoCore(context)
     private val sessionStore = VodozemacSessionStore(context)
     private val remoteOlmBundle = JSONObject(remoteOlmPublicBundleJson)
     private val remoteCurve25519IdentityKey =
         remoteOlmBundle.getString("curve25519_identity_key")
+    private val remoteEd25519SigningKey =
+        remoteOlmBundle.getString("ed25519_signing_key")
+    private val peerIdentityFingerprint = PeerSessionIdentity.fingerprint(
+        remoteUserId,
+        remoteCurve25519IdentityKey,
+        remoteEd25519SigningKey,
+        trustedRemoteSigningPublicKeyJson
+    )
     private val restoredHandshake = sessionStore.loadPendingHandshake(conversationId)
     @Volatile private var olmSessionId: String? =
         restoredHandshake?.sessionId ?: sessionStore.loadConversationSession(conversationId)
     @Volatile private var pendingFirstFrame: String? = restoredHandshake?.frame
+
+    init {
+        val savedPeerIdentity = sessionStore.loadConversationPeerIdentity(conversationId)
+        val hasPersistedSession = olmSessionId != null || restoredHandshake != null
+        require(savedPeerIdentity != null || !hasPersistedSession) {
+            "Старая Olm-сессия не имеет сохранённой привязки к ключу контакта. Сбрось криптосессию после повторной сверки отпечатка."
+        }
+        require(savedPeerIdentity == null || PeerSessionIdentity.matches(savedPeerIdentity, peerIdentityFingerprint)) {
+            "Ключ контакта отличается от ключа, к которому привязана сохранённая Olm-сессия. Сверь отпечаток и явно сбрось криптосессию."
+        }
+    }
     private var pendingFileTransferPlainFrame: String? = null
     private var pendingFileTransferEncryptedFrame: String? = null
+    // Separate limits keep chat/control abuse bounded without throttling normal file chunks.
+    private val inboundChatLimiter = SecuritySlidingWindowRateLimiter(120, 60_000L, 1)
+    private val outboundChatLimiter = SecuritySlidingWindowRateLimiter(60, 60_000L, 1)
+    private val inboundFileFrameLimiter = SecuritySlidingWindowRateLimiter(40, 1_000L, 1)
+    private val outboundFileFrameLimiter = SecuritySlidingWindowRateLimiter(40, 1_000L, 1)
+    private val inboundControlLimiter = SecuritySlidingWindowRateLimiter(60, 60_000L, 1)
+    private val monotonicClock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
     private val transport = WebRtcP2PTransport(
         context = context,
         initiator = initiator,
@@ -72,6 +94,9 @@ class P2PMessageSession(
 
             override fun onEncryptedPayload(payload: String) {
                 try {
+                    require(SecurityInputPolicy.isBoundedUtf8(payload, MAX_ENCRYPTED_FRAME_UTF8_BYTES)) {
+                        "Сетевой кадр превышает допустимый размер."
+                    }
                     when (val frame = MessageWireFrameCodec.decode(payload)) {
                         is MessageWireFrame.Olm -> handleOlmMessage(frame.message)
                         is MessageWireFrame.Receipt -> handleDeliveryReceipt(frame.receipt)
@@ -126,6 +151,13 @@ class P2PMessageSession(
     @Synchronized
     fun send(plaintext: String): Boolean {
         require(plaintext.isNotBlank()) { "Message cannot be empty" }
+        require(SecurityInputPolicy.isBoundedUtf8(plaintext, SecurityInputPolicy.MAX_DISPLAY_TEXT_UTF8_BYTES)) {
+            "Сообщение превышает допустимый размер."
+        }
+        if (!outboundChatLimiter.allow(localUserId, monotonicClock())) {
+            listener.onMessageRejected("Слишком много сообщений. Подождите немного.")
+            return false
+        }
         val record = LocalMessageRecord(
             messageId = UUID.randomUUID().toString(),
             conversationId = conversationId,
@@ -143,7 +175,14 @@ class P2PMessageSession(
     @Synchronized
     fun sendFileTransferFrame(frame: String): Boolean {
         require(frame.isNotBlank()) { "Пустой кадр передачи файла." }
+        require(SecurityInputPolicy.isBoundedUtf8(frame, MAX_FILE_FRAME_UTF8_BYTES)) {
+            "Кадр передачи файла превышает допустимый размер."
+        }
         val sessionId = olmSessionId ?: return false
+        if (!outboundFileFrameLimiter.allow(localUserId, monotonicClock())) {
+            listener.onMessageRejected("Слишком высокая скорость отправки частей файла.")
+            return false
+        }
         if (pendingFileTransferPlainFrame != frame) {
             if (pendingFileTransferPlainFrame != null) return false
             val payload = JSONObject().put("kind", "file_transfer").put("frame", frame).toString()
@@ -189,6 +228,7 @@ class P2PMessageSession(
         )
         val sessionId = started.getString("session_id")
         val firstFrame = MessageWireFrameCodec.encodeOlm(started.getJSONObject("first_message"))
+        sessionStore.bindConversationPeerIdentity(conversationId, peerIdentityFingerprint)
         sessionStore.savePendingHandshake(conversationId, sessionId, firstFrame)
         olmSessionId = sessionId
         pendingFirstFrame = firstFrame
@@ -231,72 +271,20 @@ class P2PMessageSession(
         // WebRTC send() only means the local data channel accepted the bytes.
         // It is not a recipient delivery acknowledgement. Keep the encrypted
         // outbox record pending and retry the same authenticated frame.
+        // Offline messages never leave this device for server-side mailbox storage.
+        // A successful local data-channel write is only a transport attempt, not delivery.
         val acceptedByP2P = transport.sendText(encodedFrame)
-        val shouldUseFallback = !acceptedByP2P || (record.attemptCount >= FALLBACK_AFTER_ATTEMPTS && !record.fallbackQueued)
-        val queued = if (shouldUseFallback) {
-            try {
-                activeFallbackRelayClient?.enqueue(record.messageId, remoteUserId, encodedFrame) == true
-            } catch (error: Exception) {
-                listener.onMessageRejected("Резервная доставка пока недоступна: " + (error.message ?: "ошибка сети"))
-                false
-            }
-        } else false
-
         val now = System.currentTimeMillis()
         val attempt = prepared.attemptCount + 1
         historyStore.save(
             prepared.copy(
-                deliveryState = if (acceptedByP2P || queued) MessageDeliveryState.SENT_TO_TRANSPORT else MessageDeliveryState.PENDING,
+                deliveryState = if (acceptedByP2P) MessageDeliveryState.SENT_TO_TRANSPORT else MessageDeliveryState.PENDING,
                 attemptCount = attempt,
                 nextAttemptAtEpochMillis = now + P2PRetryPolicy.delayMillis(attempt),
-                fallbackQueued = record.fallbackQueued || queued
+                fallbackQueued = false
             )
         )
-        return acceptedByP2P || queued
-    }
-
-    /**
-     * Fetches temporary ciphertext while this chat is active. The relay copy is
-     * acknowledged only after Olm decryption, local persistence, and replay-guard
-     * registration have completed successfully.
-     */
-    @Synchronized
-    fun pollFallbackMailbox(): Int {
-        val relay = activeFallbackRelayClient ?: return 0
-        var processed = 0
-        relay.fetchMailbox().forEach { envelope ->
-            try {
-                val frameBytes = Base64.decode(envelope.ciphertextBase64, Base64.DEFAULT)
-                val digest = MessageDigest.getInstance("SHA-256")
-                    .digest(frameBytes)
-                    .joinToString("") { "%02x".format(it) }
-                require(digest == envelope.sha256) { "Резервное сообщение не прошло проверку целостности." }
-                val encoded = String(frameBytes, Charsets.UTF_8)
-                val processedKind = when (val frame = MessageWireFrameCodec.decode(encoded)) {
-                    is MessageWireFrame.Olm -> handleOlmMessage(frame.message)
-                    else -> throw IllegalArgumentException("В резервной очереди найден неподдерживаемый тип кадра.")
-                }
-                when {
-                    processedKind.startsWith("chat:") -> {
-                        val messageId = processedKind.removePrefix("chat:")
-                        require(envelope.id == messageId && replayGuard.contains(conversationId, messageId)) {
-                            "Полученное сообщение не совпадает с ID резервной записи."
-                        }
-                    }
-                    processedKind.startsWith("receipt:") -> {
-                        require(envelope.id.startsWith("receipt_")) {
-                            "ID резервной квитанции имеет неверный формат."
-                        }
-                    }
-                    else -> throw IllegalArgumentException("Резервная очередь содержит неподдерживаемый тип сообщения.")
-                }
-                require(relay.acknowledgePersisted(envelope)) { "Сервер не подтвердил удаление резервной копии." }
-                processed++
-            } catch (error: Exception) {
-                listener.onMessageRejected("Резервная доставка: " + (error.message ?: "ошибка обработки"))
-            }
-        }
-        return processed
+        return acceptedByP2P
     }
 
     @Synchronized
@@ -308,6 +296,7 @@ class P2PMessageSession(
             }
             val accepted = olm.acceptFirstMessage(remoteCurve25519IdentityKey, message)
             val newSessionId = accepted.getString("session_id")
+            sessionStore.bindConversationPeerIdentity(conversationId, peerIdentityFingerprint)
             sessionStore.bindConversationSession(conversationId, newSessionId)
             sessionStore.clearPendingHandshake(conversationId)
             olmSessionId = newSessionId
@@ -326,6 +315,9 @@ class P2PMessageSession(
         val payload = JSONObject(encoded)
         return when (payload.getString("kind")) {
             "session_init" -> {
+                check(inboundControlLimiter.allow(remoteUserId, monotonicClock())) {
+                    "Слишком много управляющих сообщений от контакта."
+                }
                 require(payload.getString("senderId") == remoteUserId)
                 require(payload.getString("recipientId") == localUserId)
                 require(payload.getString("conversationId") == conversationId)
@@ -333,6 +325,9 @@ class P2PMessageSession(
                 "session_init"
             }
             "chat" -> {
+                check(inboundChatLimiter.allow(remoteUserId, monotonicClock())) {
+                    "Слишком много сообщений от контакта."
+                }
                 val messageId = payload.getString("messageId")
                 val senderId = payload.getString("senderId")
                 val recipientId = payload.getString("recipientId")
@@ -342,6 +337,9 @@ class P2PMessageSession(
                 require(senderId == remoteUserId && recipientId == localUserId)
                 require(incomingConversation == conversationId)
                 require(messageId.isNotBlank() && createdAt > 0L && body.isNotBlank())
+                require(SecurityInputPolicy.isBoundedUtf8(body, SecurityInputPolicy.MAX_DISPLAY_TEXT_UTF8_BYTES)) {
+                    "Полученное сообщение превышает допустимый размер."
+                }
                 if (replayGuard.contains(conversationId, messageId)) {
                     sendReceipt(messageId)
                     return "chat:$messageId"
@@ -373,11 +371,20 @@ class P2PMessageSession(
             }
             "file_transfer" -> {
                 val frame = payload.getString("frame")
-                require(frame.isNotBlank() && frame.length <= 160 * 1024)
+                require(frame.isNotBlank() &&
+                    SecurityInputPolicy.isBoundedUtf8(frame, MAX_FILE_FRAME_UTF8_BYTES)) {
+                    "Кадр передачи файла превышает допустимый размер."
+                }
+                check(inboundFileFrameLimiter.allow(remoteUserId, monotonicClock())) {
+                    "Слишком высокая скорость получения частей файла."
+                }
                 listener.onFileTransferPayload(frame)
                 "file_transfer"
             }
             "call_control" -> {
+                check(inboundControlLimiter.allow(remoteUserId, monotonicClock())) {
+                    "Слишком много управляющих сообщений от контакта."
+                }
                 require(payload.getString("senderId") == remoteUserId)
                 require(payload.getString("recipientId") == localUserId)
                 require(payload.getString("conversationId") == conversationId)
@@ -387,6 +394,9 @@ class P2PMessageSession(
                 "call_control"
             }
             "receipt" -> {
+                check(inboundControlLimiter.allow(remoteUserId, monotonicClock())) {
+                    "Слишком много квитанций от контакта."
+                }
                 val receipt = DeliveryReceipt(
                     version = payload.getInt("version"),
                     messageId = payload.getString("messageId"),
@@ -426,13 +436,9 @@ class P2PMessageSession(
         val encrypted = olm.encryptMessage(sessionId, payload)
         val frame = MessageWireFrameCodec.encodeOlm(encrypted)
         if (!transport.sendText(frame)) {
-            try {
-                // Receipts use a distinct relay envelope ID: the message ID already
-                // identifies the original sender's queued chat envelope.
-                activeFallbackRelayClient?.enqueue("receipt_${UUID.randomUUID()}", remoteUserId, frame)
-            } catch (error: Exception) {
-                listener.onMessageRejected("Не удалось отправить квитанцию доставки: " + (error.message ?: "ошибка сети"))
-            }
+            // The sender retries its locally stored message; duplicate detection
+            // causes this receipt to be regenerated on the next direct P2P attempt.
+            listener.onMessageRejected("Квитанция будет повторно отправлена при следующей P2P-попытке.")
         }
     }
 
@@ -456,6 +462,7 @@ class P2PMessageSession(
     fun close() = transport.close()
 
     private companion object {
-        const val FALLBACK_AFTER_ATTEMPTS = 3
+        const val MAX_ENCRYPTED_FRAME_UTF8_BYTES = 192 * 1024
+        const val MAX_FILE_FRAME_UTF8_BYTES = 96 * 1024
     }
 }

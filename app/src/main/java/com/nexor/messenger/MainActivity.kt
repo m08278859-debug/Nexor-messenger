@@ -1,6 +1,7 @@
 package com.nexor.messenger
 
 import android.os.Bundle
+import android.media.MediaRecorder
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.Manifest
@@ -11,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.view.WindowManager
 import android.provider.OpenableColumns
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -60,6 +62,8 @@ import java.security.SecureRandom
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Hide chat/profile content from screenshots, screen recording and Android recents previews.
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         createNexorNotificationChannel(applicationContext)
         val store = LocalProfileStore(applicationContext)
         migrateLegacyProfile(store)
@@ -67,7 +71,11 @@ class MainActivity : ComponentActivity() {
         val profile = (result as? ProfileReadResult.Loaded)?.profile
         val unreadable = result is ProfileReadResult.Unreadable
 
-        val incomingInviteId = intent?.data?.takeIf { it.scheme == "nexter" && it.host == "invite" }?.getQueryParameter("from").orEmpty()
+        val incomingInviteId = intent?.data
+            ?.takeIf { it.scheme == "nexter" && it.host == "invite" }
+            ?.getQueryParameter("from")
+            ?.takeIf { it.matches(Regex("[A-Z0-9]{6,32}")) }
+            .orEmpty()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = androidx.compose.ui.graphics.Color(0xFF75E0C1),
@@ -81,8 +89,6 @@ class MainActivity : ComponentActivity() {
                         initialInviteId = incomingInviteId,
                         onSaveProfile = store::save,
                         onResetProfile = store::clear,
-                        adminStore = AdminCredentialStore(applicationContext),
-                        moderatorStore = ModeratorCredentialStore(applicationContext),
                         trustedContactStore = TrustedContactStore(applicationContext)
                     )
                 }
@@ -113,8 +119,6 @@ private fun NexorApp(
     initialInviteId: String,
     onSaveProfile: (UserProfile) -> Unit,
     onResetProfile: () -> Unit,
-    adminStore: AdminCredentialStore,
-    moderatorStore: ModeratorCredentialStore,
     trustedContactStore: TrustedContactStore
 ) {
     var nickname by remember { mutableStateOf(initialProfile?.nickname.orEmpty()) }
@@ -176,8 +180,6 @@ private fun NexorApp(
             userId = userId,
             initialPhoneNumber = initialProfile?.phoneNumber.orEmpty(),
             onSavePhoneNumber = { phone -> onSaveProfile(UserProfile(nickname, userId, phone)) },
-            adminStore = adminStore,
-            moderatorStore = moderatorStore,
             trustedContactStore = trustedContactStore,
             initialInviteId = initialInviteId,
             onReset = {
@@ -196,8 +198,6 @@ private fun HomeScreen(
     userId: String,
     initialPhoneNumber: String,
     onSavePhoneNumber: (String?) -> Unit,
-    adminStore: AdminCredentialStore,
-    moderatorStore: ModeratorCredentialStore,
     trustedContactStore: TrustedContactStore,
     initialInviteId: String,
     onReset: () -> Unit
@@ -207,26 +207,26 @@ private fun HomeScreen(
     var contactIdInput by remember { mutableStateOf(initialInviteId) }
     var contactLookupMessage by remember { mutableStateOf(if (initialInviteId.isNotBlank()) "Приглашение получено от Nexter ID: $initialInviteId" else "") }
     var avatarUri by remember { mutableStateOf("") }
-    var adminDialog by remember { mutableStateOf(false) }
-    var adminPassword by remember { mutableStateOf("") }
-    var adminConfirmPassword by remember { mutableStateOf("") }
-    var adminConfigured by remember { mutableStateOf(adminStore.isConfigured()) }
-    var adminError by remember { mutableStateOf("") }
-    var adminUnlocked by remember { mutableStateOf(false) }
-    var moderatorDialog by remember { mutableStateOf(false) }
-    var moderatorSetupDialog by remember { mutableStateOf(false) }
-    var moderatorPasswordChange by remember { mutableStateOf(false) }
-    var moderatorPassword by remember { mutableStateOf("") }
-    var moderatorConfirmPassword by remember { mutableStateOf("") }
-    var moderatorConfigured by remember { mutableStateOf(moderatorStore.isConfigured()) }
-    var moderatorUnlocked by remember { mutableStateOf(false) }
-    var moderatorError by remember { mutableStateOf("") }
     val contributionStore = remember(appContext) { StorageContributionStore(appContext) }
     val savedContribution = remember(appContext) { contributionStore.read() }
-    var contributionGb by remember { mutableStateOf(if (savedContribution.gigabytes > 0) savedContribution.gigabytes.toString() else "5") }
+    val nodeRuntimeStore = remember(appContext) { StorageNodeRuntimeStore(appContext) }
+    val nodeSecretStore = remember(appContext) { StorageNodeSecretStore(appContext) }
+    val initialNodeRuntime = remember(appContext) { nodeRuntimeStore.read() }
+    var nodeKey by remember { mutableStateOf("") }
+    var nodeKeyVisible by remember { mutableStateOf(false) }
+    var nodeRunning by remember { mutableStateOf(initialNodeRuntime.running) }
+    var nodeEndpoint by remember { mutableStateOf(initialNodeRuntime.endpoint) }
+    var nodeRuntimeMessage by remember { mutableStateOf(initialNodeRuntime.message) }
+    var contributionGb by remember { mutableStateOf(if (savedContribution.gigabytes > 0.0) savedContribution.gigabytes.toString() else "1.0") }
     var contributionEnabled by remember { mutableStateOf(savedContribution.enabled) }
+    var contributionRole by remember { mutableStateOf(savedContribution.role) }
+    var storageConsentDialog by remember { mutableStateOf(false) }
     var contributionNodeId by remember { mutableStateOf(savedContribution.nodeId.orEmpty()) }
-    var contributionStatus by remember { mutableStateOf(if (savedContribution.enabled) "Пожертвование сохранено на устройстве; сетевой узел ещё не запущен." else "Память не предоставляется.") }
+    var contributionStatus by remember { mutableStateOf(
+        if (savedContribution.enabled && initialNodeRuntime.running) "Сервер Nexor запущен на этом устройстве."
+        else if (savedContribution.enabled) "Пожертвование сохранено; сервер пока не запущен."
+        else "Память не предоставляется."
+    ) }
     var safetyDraft by remember { mutableStateOf("") }
     var safetyReport by remember { mutableStateOf<List<String>?>(null) }
     var transparencyExpanded by remember { mutableStateOf(false) }
@@ -237,6 +237,7 @@ private fun HomeScreen(
     var contactCandidate by remember { mutableStateOf<ContactIdentityBundle?>(null) }
     var contactTrustMessage by remember { mutableStateOf("") }
     var pendingKeyChange by remember { mutableStateOf<ContactIdentityBundle?>(null) }
+    var resetOlmSessionDialog by remember { mutableStateOf(false) }
     var trustedContacts by remember { mutableStateOf<List<ContactIdentityBundle>>(emptyList()) }
     var localIdentityBundleJson by remember { mutableStateOf("") }
     var localIdentityStatus by remember { mutableStateOf("") }
@@ -258,12 +259,21 @@ private fun HomeScreen(
     var notificationStatus by remember { mutableStateOf("") }
     var attachmentToSave by remember { mutableStateOf<ChatAttachment?>(null) }
     var receivedFileToSave by remember { mutableStateOf<File?>(null) }
+    var receivedFileGuardReport by remember { mutableStateOf<NexorFileGuard.Report?>(null) }
+    var receivedMediaFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var fileTransferProgress by remember { mutableStateOf<String?>(null) }
     var audioCallStatus by remember { mutableStateOf("Аудиозвонок не активен.") }
     var audioPrepared by remember { mutableStateOf(false) }
+    var pendingAudioCall by remember { mutableStateOf(false) }
     var videoPrepared by remember { mutableStateOf(false) }
     var videoCameraEnabled by remember { mutableStateOf(true) }
     var remoteVideoReady by remember { mutableStateOf(false) }
+    var mediaRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var mediaRecordingFile by remember { mutableStateOf<File?>(null) }
+    var mediaRecordingKind by remember { mutableStateOf<String?>(null) }
+    var mediaRecordingStatus by remember { mutableStateOf("") }
+    var mediaSending by remember { mutableStateOf(false) }
+    var pendingMediaKind by remember { mutableStateOf<String?>(null) }
     var videoCallStatus by remember { mutableStateOf("Видеозвонок не активен.") }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val fileTransferReceiver = remember(appContext) { P2PFileTransferReceiver(File(appContext.filesDir, "received_files")) }
@@ -283,11 +293,34 @@ private fun HomeScreen(
     var dhtSearchStatus by remember { mutableStateOf("") }
     var dhtSearchResults by remember { mutableStateOf<List<DhtPeerDiscovery.PeerResult>>(emptyList()) }
     LaunchedEffect(userId) {
-        dhtStatus = "DHT отключена: используется строгое прямое P2P-соединение."
+        dhtStatus = "DHT-сигнализация запустится при подключении к контакту."
     }
     DisposableEffect(dhtDiscovery) {
         onDispose {
             Thread({ dhtDiscovery.close() }, "Nexor-DHT-stop").start()
+        }
+    }
+    LaunchedEffect(p2pSession, dhtSignalChannel) {
+        val session = p2pSession ?: return@LaunchedEffect
+        val signalChannel = dhtSignalChannel ?: return@LaunchedEffect
+        while (true) {
+            try {
+                val remoteDescription = withContext(Dispatchers.IO) {
+                    signalChannel.pollRemoteDescription()
+                }
+                if (remoteDescription != null) {
+                    val applied = session.applyRemoteDescription(remoteDescription)
+                    if (applied) {
+                        remotePeerDescription = remoteDescription
+                        dhtSignalApplied = true
+                        dhtStatus = "Зашифрованная DHT-сигнализация: получено описание WebRTC."
+                        p2pError = ""
+                    }
+                }
+            } catch (error: Exception) {
+                dhtStatus = "DHT-сигнализация временно недоступна: " + (error.message ?: "ошибка сети")
+            }
+            delay(3_000)
         }
     }
 
@@ -302,15 +335,6 @@ private fun HomeScreen(
                 p2pError = "Повторная отправка: " + (error.message ?: "временная ошибка")
             }
 
-            // The reserve mailbox is strictly secondary and is not polled while
-            // the direct data channel is healthy.
-            if (p2pStatus != "DATA_CHANNEL_OPEN") {
-                try {
-                    withContext(Dispatchers.IO) { session.pollFallbackMailbox() }
-                } catch (error: Exception) {
-                    p2pError = "Резервная доставка: " + (error.message ?: "временная ошибка")
-                }
-            }
             delay(15_000)
         }
     }
@@ -331,8 +355,47 @@ private fun HomeScreen(
         }
     }
     val coroutineScope = rememberCoroutineScope()
+    val applyStorageContribution: (Double, StorageContributorRole) -> Unit = { amount, role ->
+        coroutineScope.launch {
+            try {
+                require(amount.isFinite() && amount >= 1.0) { "Минимальный объём — 1 ГБ." }
+                require(amount <= contributionStore.maxSafeContributionGiB()) {
+                    "Оставь не менее 1 ГБ свободным для работы телефона."
+                }
+                if (nodeRunning) {
+                    StorageNodeService.stop(appContext)
+                    delay(300)
+                }
+                val state = withContext(Dispatchers.IO) { contributionStore.enable(amount, role) }
+                contributionEnabled = state.enabled
+                contributionRole = state.role
+                contributionGb = state.gigabytes.toString()
+                contributionNodeId = state.nodeId.orEmpty()
+                StorageNodeService.start(appContext)
+                var runtime = withContext(Dispatchers.IO) { nodeRuntimeStore.read() }
+                repeat(12) {
+                    if (runtime.running || runtime.message.startsWith("Не удалось")) return@repeat
+                    delay(300)
+                    runtime = withContext(Dispatchers.IO) { nodeRuntimeStore.read() }
+                }
+                nodeRunning = runtime.running
+                nodeEndpoint = runtime.endpoint
+                nodeRuntimeMessage = runtime.message
+                contributionStatus = if (runtime.running) {
+                    "Узел запущен с квотой ${state.gigabytes} ГБ."
+                } else runtime.message.ifBlank { "Не удалось подтвердить запуск узла." }
+            } catch (error: Exception) {
+                contributionStatus = error.message ?: "Не удалось обновить квоту узла."
+            }
+        }
+    }
     LaunchedEffect(Unit) {
-        trustedContacts = withContext(Dispatchers.IO) { trustedContactStore.listAll() }
+        try {
+            trustedContacts = withContext(Dispatchers.IO) { trustedContactStore.listAll() }
+        } catch (error: Exception) {
+            // A corrupt or undecryptable trust record must be visible, not silently omitted.
+            contactTrustMessage = error.message ?: "Не удалось проверить сохранённые контакты. Данные не удалены."
+        }
     }
     LaunchedEffect(initialInviteId) {
         if (initialInviteId.isNotBlank()) {
@@ -367,11 +430,17 @@ private fun HomeScreen(
         val session = p2pSession
         if (granted && session != null) {
             audioPrepared = session.prepareAudioCall()
-            audioCallStatus = if (audioPrepared) "Микрофон готов. Теперь можно создать аудио-предложение." else "Не удалось подготовить микрофон."
+            if (audioPrepared && pendingAudioCall) {
+                val started = session.startAudioCall()
+                audioCallStatus = if (started) "Вызов отправлен через зашифрованную DHT-сигнализацию." else "Не удалось начать звонок."
+            } else {
+                audioCallStatus = if (audioPrepared) "Микрофон готов." else "Не удалось подготовить микрофон."
+            }
         } else {
             audioPrepared = false
             audioCallStatus = "Доступ к микрофону не предоставлен."
         }
+        pendingAudioCall = false
     }
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -386,6 +455,161 @@ private fun HomeScreen(
             videoCallStatus = "Доступ к камере не предоставлен."
         }
     }
+    fun sendRecordedMedia(file: File, kind: String) {
+        val session = p2pSession ?: run {
+            mediaRecordingStatus = "Сначала подключись к собеседнику."
+            return
+        }
+        coroutineScope.launch {
+            mediaSending = true
+            try {
+                withContext(Dispatchers.IO) {
+                    P2PFileTransferSender().send(
+                        openInput = { file.inputStream() },
+                        fileName = file.name,
+                        mimeType = if (kind == "voice") "audio/mp4" else "video/mp4",
+                        fileSize = file.length(),
+                        sendFrame = { frame ->
+                            val started = System.currentTimeMillis()
+                            var accepted = false
+                            while (!accepted && System.currentTimeMillis() - started < 30_000L) {
+                                accepted = session.sendFileTransferFrame(frame)
+                                if (!accepted) Thread.sleep(10)
+                            }
+                            accepted
+                        },
+                        onProgress = { progress ->
+                            mainHandler.post {
+                                mediaRecordingStatus = "Отправка: ${(progress.transferredBytes * 100 / progress.totalBytes).coerceIn(0, 100)}%"
+                            }
+                        }
+                    )
+                }
+                mediaRecordingStatus = if (kind == "voice") "Голосовое отправлено. Получатель сможет сохранить файл." else "Видеокружочек отправлен. Получатель сможет сохранить файл."
+                file.delete()
+            } catch (error: Exception) {
+                mediaRecordingStatus = error.message ?: "Не удалось отправить запись."
+            } finally {
+                mediaSending = false
+            }
+        }
+    }
+
+    fun startMediaRecording(kind: String) {
+        if (p2pSession == null || p2pStatus != "DATA_CHANNEL_OPEN") {
+            mediaRecordingStatus = "Сначала установи P2P-соединение с собеседником."
+            return
+        }
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            mediaRecordingStatus = "Разреши доступ к микрофону."
+            return
+        }
+        if (kind == "video" && ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            mediaRecordingStatus = "Для видеокружочка требуется разрешение камеры."
+            return
+        }
+        try {
+            val file = File(appContext.cacheDir, "nexor_${kind}_${System.currentTimeMillis()}.mp4")
+            val recorder = MediaRecorder()
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            if (kind == "video") {
+                recorder.setVideoSource(MediaRecorder.VideoSource.CAMERA)
+                recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+                recorder.setVideoSize(480, 640)
+                recorder.setVideoFrameRate(24)
+                recorder.setVideoEncodingBitRate(650_000)
+            } else {
+                recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            }
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            recorder.setAudioEncodingBitRate(96_000)
+            recorder.setAudioSamplingRate(44_100)
+            recorder.setOutputFile(file.absolutePath)
+            recorder.prepare()
+            recorder.start()
+            mediaRecorder = recorder
+            mediaRecordingFile = file
+            mediaRecordingKind = kind
+            mediaRecordingStatus = if (kind == "voice") "Идёт запись голосового сообщения…" else "Идёт запись видеокружочка…"
+        } catch (error: Exception) {
+            runCatching { mediaRecorder?.release() }
+            mediaRecorder = null
+            mediaRecordingFile?.delete()
+            mediaRecordingFile = null
+            mediaRecordingStatus = error.message ?: "Не удалось начать запись."
+        }
+    }
+
+    fun stopMediaRecording(send: Boolean) {
+        val recorder = mediaRecorder ?: return
+        val file = mediaRecordingFile
+        val kind = mediaRecordingKind
+        mediaRecorder = null
+        mediaRecordingFile = null
+        mediaRecordingKind = null
+        try {
+            recorder.stop()
+            recorder.release()
+            if (send && file != null && kind != null && file.length() > 0L) {
+                sendRecordedMedia(file, kind)
+            } else {
+                file?.delete()
+                mediaRecordingStatus = "Запись отменена."
+            }
+        } catch (error: Exception) {
+            runCatching { recorder.release() }
+            file?.delete()
+            mediaRecordingStatus = "Запись слишком короткая или не завершилась. Попробуй ещё раз."
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { mediaRecorder?.stop() }
+            runCatching { mediaRecorder?.release() }
+            mediaRecordingFile?.delete()
+            mediaRecorder = null
+            mediaRecordingFile = null
+        }
+    }
+
+    val mediaCameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val kind = pendingMediaKind
+        if (granted && kind == "video") startMediaRecording("video")
+        else if (!granted) mediaRecordingStatus = "Доступ к камере не предоставлен."
+        pendingMediaKind = null
+    }
+    val mediaMicPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val kind = pendingMediaKind
+        if (granted && kind == "video" &&
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            mediaCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        } else if (granted && kind != null) {
+            startMediaRecording(kind)
+            pendingMediaKind = null
+        } else {
+            mediaRecordingStatus = "Доступ к микрофону не предоставлен."
+            pendingMediaKind = null
+        }
+    }
+    fun requestMediaRecording(kind: String) {
+        pendingMediaKind = kind
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            mediaMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else if (kind == "video" &&
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            mediaCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        } else {
+            startMediaRecording(kind)
+            pendingMediaKind = null
+        }
+    }
+
     val attachmentPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -451,6 +675,7 @@ private fun HomeScreen(
         val receivedFile = receivedFileToSave
         attachmentToSave = null
         receivedFileToSave = null
+        receivedFileGuardReport = null
         if (uri != null && (attachment != null || receivedFile != null)) {
             coroutineScope.launch {
                 try {
@@ -490,6 +715,72 @@ private fun HomeScreen(
             }
         )
     }
+    if (storageConsentDialog) {
+        AlertDialog(
+            onDismissRequest = { storageConsentDialog = false },
+            title = { Text("Помочь серверам Nexor?") },
+            text = {
+                Text("Вы выделите ровно 1 ГиБ под временные зашифрованные блоки сообщений. Nexor не будет заполнять память случайными данными и не будет читать фотографии или личные файлы. Место займут только реальные данные, если общая сеть хранения будет подключена. Сейчас автоматическая передача между телефонами ещё не работает. Для доступа к чатам участие обязательно; отказаться можно, но чаты останутся закрыты.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    storageConsentDialog = false
+                    if (contributionStore.maxSafeContributionGiB() < 1.0) {
+                        contributionStatus = "Недостаточно свободного места. Nexor оставляет минимум 1 ГиБ свободным для телефона."
+                    } else {
+                        applyStorageContribution(1.0, StorageContributorRole.USER)
+                    }
+                }) { Text("ОК, выделить 1 ГиБ") }
+            },
+            dismissButton = {
+                TextButton(onClick = { storageConsentDialog = false }) { Text("Не сейчас") }
+            }
+        )
+    }
+    if (!contributionEnabled || !nodeRunning) {
+        Column(Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
+            Text("NEXOR · УЗЕЛ ХРАНЕНИЯ", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(16.dp))
+            Text(
+                if (contributionRole == StorageContributorRole.USER) "Пожалуйста, выделите 1 ГБ памяти для улучшения серверов Nexor. Это обязательное условие доступа к чатам."
+                else "Ваш узел хранения Nexor остановлен. Запустите его снова, чтобы продолжить работу.",
+                fontSize = 23.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                (if (contributionRole == StorageContributorRole.USER) "После подтверждения Nexor выделит под узел ровно 1 ГиБ. Это верхний предел обычного пользователя в этой версии."
+                else "Сохранённая квота вашего узла: $contributionGb ГиБ. Для всех пользователей действует лимит 1 ГиБ.") +
+                    " По плану, после подключения общей сети, свободное место будет использоваться для зашифрованных копий сообщений офлайн-получателей; после подтверждённого получения копия удаляется. Сейчас автоматическая запись сообщений на телефонные узлы ещё не подключена. Личные фотографии и загрузки не читаются. Nexor оставляет минимум 1 ГиБ свободным для телефона."
+            )
+            Spacer(Modifier.height(10.dp))
+            Text("Важно: общий координатор и автоматическая передача блоков между телефонами ещё не подключены. Поэтому сейчас узел не может автоматически хранить сообщения для всех пользователей Nexor.", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            Spacer(Modifier.height(16.dp))
+            Text("Свободно на устройстве: ${"%.2f".format(java.util.Locale.US, contributionStore.availableGiB())} ГБ", fontSize = 13.sp)
+            Text(
+                if (contributionRole == StorageContributorRole.USER) "Ваш вклад: ровно 1 ГиБ."
+                else "Квота узла: $contributionGb ГиБ (роль ${contributionRole.name.lowercase()}).",
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = {
+                    val role = contributionRole
+                    if (role == StorageContributorRole.USER) {
+                        storageConsentDialog = true
+                    } else {
+                        val amount = contributionGb.replace(',', '.').toDoubleOrNull() ?: 1.0
+                        applyStorageContribution(amount, role)
+                    }
+                },
+                enabled = !nodeRunning,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (contributionEnabled) "Перезапустить узел · $contributionGb ГиБ" else "Отдать гигабайт и запустить узел") }
+            if (contributionStatus.isNotBlank()) Text(contributionStatus, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            Text("Если не хочешь предоставлять память, не запускай узел — доступ к чатам останется закрыт. Ты можешь удалить приложение или профиль, чтобы прекратить участие.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+        }
+    } else {
     Scaffold(
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
@@ -520,277 +811,67 @@ private fun HomeScreen(
         }
         Spacer(Modifier.height(12.dp))
         }
-        if (selectedTab == 2) {
-        Button(onClick = { adminDialog = true; adminPassword = ""; adminConfirmPassword = ""; adminError = "" }, modifier = Modifier.fillMaxWidth()) { Text("Панель администратора") }
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = { moderatorDialog = true; moderatorPassword = ""; moderatorError = "" },
-            enabled = moderatorConfigured,
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Панель модератора") }
-        if (moderatorSetupDialog) {
-            AlertDialog(
-                onDismissRequest = {
-                    moderatorSetupDialog = false
-                    adminDialog = true
-                    moderatorPassword = ""
-                    moderatorConfirmPassword = ""
-                },
-                title = { Text(if (moderatorPasswordChange) "Сменить пароль модератора" else "Создать пароль модератора") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(if (moderatorPasswordChange) "Администратор меняет отдельный локальный пароль модератора. Старый пароль после сохранения перестанет подходить. Минимум 12 символов." else "Этот пароль отдельный от пароля администратора. Минимум 12 символов. Пароль проверяется локально на этом устройстве.")
-                        OutlinedTextField(
-                            value = moderatorPassword,
-                            onValueChange = { moderatorPassword = it.take(256) },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Пароль модератора") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true
-                        )
-                        OutlinedTextField(
-                            value = moderatorConfirmPassword,
-                            onValueChange = { moderatorConfirmPassword = it.take(256) },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Повтори пароль") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true
-                        )
-                        if (moderatorError.isNotBlank()) Text(moderatorError, color = MaterialTheme.colorScheme.error)
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            val candidate = moderatorPassword.toCharArray()
-                            val confirmation = moderatorConfirmPassword.toCharArray()
-                            moderatorPassword = ""
-                            moderatorConfirmPassword = ""
-                            coroutineScope.launch {
-                                try {
-                                    val matchesAdmin = withContext(Dispatchers.IO) {
-                                        adminStore.matchesConfiguredPassword(candidate.copyOf())
-                                    }
-                                    require(!matchesAdmin) { "Пароль модератора должен отличаться от пароля администратора." }
-                                    withContext(Dispatchers.IO) {
-                                        if (moderatorPasswordChange) moderatorStore.replace(candidate, confirmation)
-                                        else moderatorStore.setup(candidate, confirmation)
-                                    }
-                                    moderatorConfigured = true
-                                    moderatorUnlocked = false
-                                    moderatorPasswordChange = false
-                                    moderatorSetupDialog = false
-                                    adminDialog = true
-                                    moderatorError = ""
-                                } catch (error: Exception) {
-                                    moderatorError = error.message ?: "Не удалось создать пароль модератора."
-                                } finally {
-                                    candidate.fill('\u0000')
-                                    confirmation.fill('\u0000')
-                                }
-                            }
-                        },
-                        enabled = moderatorPassword.length >= 12 && moderatorPassword == moderatorConfirmPassword
-                    ) { Text(if (moderatorPasswordChange) "Сменить пароль" else "Создать") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { moderatorSetupDialog = false; moderatorPasswordChange = false; adminDialog = true; moderatorPassword = ""; moderatorConfirmPassword = "" }) { Text("Отмена") }
-                }
-            )
-        }
-        if (moderatorDialog) {
-            AlertDialog(
-                onDismissRequest = {
-                    moderatorDialog = false
-                    moderatorPassword = ""
-                    if (moderatorUnlocked) moderatorStore.clearSession()
-                    moderatorUnlocked = false
-                },
-                title = { Text(if (moderatorUnlocked) "Панель модератора" else "Вход модератора") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (moderatorUnlocked) {
-                            Text("Ограниченные права модератора. Нет доступа к настройкам владельца и управлению паролями.")
-                            Text("Состояние пожертвования: " + if (contributionEnabled) "$contributionGb ГБ заявлено" else "выключено")
-                            Text("Сетевой узел: не активен — служба хранения ещё не развёрнута.")
-                            OutlinedButton(
-                                onClick = {
-                                    coroutineScope.launch {
-                                        try {
-                                            val state = withContext(Dispatchers.IO) { contributionStore.disable() }
-                                            contributionEnabled = state.enabled
-                                            contributionStatus = "Пожертвование отключено на этом устройстве."
-                                        } catch (error: Exception) {
-                                            moderatorError = error.message ?: "Не удалось отключить пожертвование."
-                                        }
-                                    }
-                                },
-                                enabled = contributionEnabled,
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("Приостановить пожертвование этого устройства") }
-                        } else {
-                            Text("Введи отдельный пароль модератора. Если пароля ещё нет, попроси администратора создать его.")
-                            OutlinedTextField(
-                                value = moderatorPassword,
-                                onValueChange = { moderatorPassword = it.take(256) },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Пароль модератора") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true
-                            )
-                        }
-                        if (moderatorError.isNotBlank()) Text(moderatorError, color = MaterialTheme.colorScheme.error)
-                    }
-                },
-                confirmButton = {
-                    if (moderatorUnlocked) {
-                        TextButton(onClick = { moderatorStore.clearSession(); moderatorUnlocked = false; moderatorDialog = false }) { Text("Закрыть") }
-                    } else {
-                        TextButton(
-                            onClick = {
-                                val candidate = moderatorPassword.toCharArray()
-                                moderatorPassword = ""
-                                coroutineScope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) { moderatorStore.login(candidate) }
-                                        moderatorUnlocked = true
-                                        moderatorError = ""
-                                    } catch (error: Exception) {
-                                        moderatorError = error.message ?: "Не удалось войти."
-                                    } finally {
-                                        candidate.fill('\u0000')
-                                    }
-                                }
-                            },
-                            enabled = moderatorPassword.length >= 12
-                        ) { Text("Войти") }
-                    }
-                },
-                dismissButton = {
-                    if (!moderatorUnlocked) TextButton(onClick = { moderatorDialog = false; moderatorPassword = "" }) { Text("Отмена") }
-                }
-            )
-        }
-        if (adminDialog) {
-            AlertDialog(
-                onDismissRequest = {
-                    adminDialog = false
-                    adminPassword = ""
-                    adminConfirmPassword = ""
-                    if (adminUnlocked) adminStore.clearSession()
-                    adminUnlocked = false
-                },
-                title = { Text(if (adminUnlocked) "Панель администратора" else if (adminConfigured) "Вход владельца" else "Создание пароля владельца") },
-                text = {
-                    Column {
-                        Text(
-                            if (adminUnlocked) "Локальная блокировка снята. Пароль хранится только на этом устройстве; сетевой сервер авторизации не используется. Эта панель не получает доступ к личным перепискам и не расшифровывает сообщения."
-                            else if (adminConfigured) "Введите локальный пароль владельца. Проверка выполняется на этом устройстве без Railway и внешнего сервера."
-                            else "Задай пароль владельца длиной не менее 12 символов и подтверди его. Проверка будет выполняться локально на этом устройстве."
-                        )
-                        if (!adminUnlocked) {
-                            Spacer(Modifier.height(10.dp))
-                            OutlinedTextField(value = adminPassword, onValueChange = { adminPassword = it.take(256) }, modifier = Modifier.fillMaxWidth(), label = { Text("Пароль владельца") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
-                            if (!adminConfigured) {
-                                Spacer(Modifier.height(8.dp))
-                                OutlinedTextField(value = adminConfirmPassword, onValueChange = { adminConfirmPassword = it.take(256) }, modifier = Modifier.fillMaxWidth(), label = { Text("Повтори пароль") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
-                            }
-                        }
-                        if (adminUnlocked) {
-                            Spacer(Modifier.height(12.dp))
-                            Text("Управление доступом", fontWeight = FontWeight.SemiBold)
-                            Text(if (moderatorConfigured) "Отдельный пароль модератора уже настроен." else "Создай отдельный пароль модератора. Он не совпадает с паролем администратора.")
-                            OutlinedButton(
-                                onClick = {
-                                    moderatorPassword = ""
-                                    moderatorConfirmPassword = ""
-                                    moderatorError = ""
-                                    moderatorPasswordChange = moderatorConfigured
-                                    adminDialog = false
-                                    moderatorSetupDialog = true
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text(if (moderatorConfigured) "Сменить пароль модератора" else "Создать пароль модератора") }
-                            Spacer(Modifier.height(8.dp))
-                            Text("Состояние памяти: " + if (contributionEnabled) "$contributionGb ГБ заявлено, узел пока не подключён" else "пожертвований с этого устройства нет")
-                            Text("ID узла: " + contributionNodeId.ifBlank { "ещё не создан" }, fontSize = 11.sp)
-                            Text("Администратор управляет только настройками этого устройства. Для глобального управления аккаунтами нужен развёрнутый сервер авторизации.")
-                        }
-                        if (adminError.isNotBlank()) Text(adminError, color = MaterialTheme.colorScheme.error)
-                    }
-                },
-                confirmButton = {
-                    if (adminUnlocked) TextButton(onClick = { adminStore.clearSession(); adminUnlocked = false; adminDialog = false }) { Text("Закрыть") }
-                    else TextButton(onClick = {
-                        val candidate = adminPassword.toCharArray()
-                        val confirmation = adminConfirmPassword.toCharArray()
-                        adminPassword = ""
-                        adminConfirmPassword = ""
-                        adminError = if (adminConfigured) "Проверяю пароль…" else "Сохраняю пароль локально…"
-                        coroutineScope.launch {
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    if (adminConfigured) adminStore.login(candidate)
-                                    else adminStore.setup(candidate, confirmation)
-                                }
-                                adminConfigured = true
-                                adminUnlocked = true
-                                adminError = ""
-                            } catch (error: Exception) {
-                                adminError = error.message ?: "Не удалось проверить пароль."
-                            } finally {
-                                candidate.fill('\u0000')
-                                confirmation.fill('\u0000')
-                            }
-                        }
-                    }, enabled = adminPassword.length >= 12 && (adminConfigured || adminConfirmPassword == adminPassword)) {
-                        Text(if (adminConfigured) "Войти" else "Создать пароль")
-                    }
-                },
-                dismissButton = { if (!adminUnlocked) TextButton(onClick = { adminDialog = false; adminPassword = ""; adminConfirmPassword = "" }) { Text("Отмена") } }
-            )
-        }
         Spacer(Modifier.height(12.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Пожертвовать память Nexor", fontWeight = FontWeight.SemiBold)
-                Text("Выбери объём свободного места, который ты готов предоставить мессенджеру. Это добровольно; участие можно отключить.")
-                OutlinedTextField(
-                    value = contributionGb,
-                    onValueChange = { contributionGb = it.filter { ch -> ch.isDigit() }.take(4) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Объём, ГБ") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                )
-                Text("Свободно сейчас: примерно ${contributionStore.availableGiB()} ГБ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Text("Узел хранения Nexor", fontWeight = FontWeight.SemiBold)
+                Text("Обычный пользователь выделяет ровно 1 ГиБ — это максимум в текущей версии. В этой версии для каждого пользователя действует лимит 1 ГиБ. Целевой сценарий: временно хранить зашифрованную копию сообщения, если получатель не в сети, и удалить её после подтверждённого получения. Эта автоматическая передача на телефонные узлы пока не подключена. Личные файлы не читаются.")
+                Text("Текущая квота: ${contributionGb} ГБ", fontWeight = FontWeight.SemiBold)
+                Text("Свободно: примерно ${"%.1f".format(java.util.Locale.US, contributionStore.availableGiB())} ГБ · безопасно выделить: ${"%.1f".format(java.util.Locale.US, contributionStore.maxSafeContributionGiB())} ГБ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
                 Button(
+                    onClick = { applyStorageContribution(1.0, StorageContributorRole.USER) },
+                    enabled = !nodeRunning,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Выделить ровно 1 ГиБ (обычный пользователь)") }
+                if (nodeRunning) {
+                    Text("СЕРВЕР АКТИВЕН", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text("Адрес локальной сети: " + nodeEndpoint, fontSize = 12.sp)
+                    Text("Порт: 39147 · ID: " + contributionNodeId, fontSize = 11.sp)
+                } else {
+                    Text("Сервер не запущен.", fontSize = 12.sp)
+                }
+                if (nodeRuntimeMessage.isNotBlank()) Text(nodeRuntimeMessage, fontSize = 11.sp)
+                OutlinedButton(
                     onClick = {
-                        val amount = contributionGb.toIntOrNull()
-                        if (amount == null || amount <= 0) {
-                            contributionStatus = "Укажи положительное количество гигабайтов."
-                        } else {
+                        nodeKeyVisible = !nodeKeyVisible
+                        if (nodeKeyVisible && nodeKey.isBlank()) {
                             coroutineScope.launch {
-                                try {
-                                    val state = withContext(Dispatchers.IO) { contributionStore.enable(amount) }
-                                    contributionEnabled = state.enabled
-                                    contributionGb = state.gigabytes.toString()
-                                    contributionNodeId = state.nodeId.orEmpty()
-                                    contributionStatus = "Заявка на ${state.gigabytes} ГБ сохранена. Отдельный узел зарегистрирован локально, но ещё не подключён к сети."
-                                } catch (error: Exception) {
-                                    contributionStatus = error.message ?: "Не удалось сохранить пожертвование."
-                                }
+                                nodeKey = withContext(Dispatchers.IO) { nodeSecretStore.getOrCreateToken() }
                             }
                         }
                     },
+                    enabled = nodeRunning,
                     modifier = Modifier.fillMaxWidth()
-                ) { Text(if (contributionEnabled) "Обновить объём" else "Подтвердить пожертвование") }
+                ) { Text(if (nodeKeyVisible) "Скрыть ключ подключения" else "Показать ключ подключения") }
+                if (nodeKeyVisible && nodeKey.isNotBlank()) {
+                    SelectionContainer { Text(nodeKey, fontSize = 11.sp) }
+                    Text("Ключ даёт право хранить и удалять блоки на этом узле. Передавай его только доверенному устройству через сквозное шифрование.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                }
+                OutlinedButton(
+                    onClick = {
+                        StorageNodeService.stop(appContext)
+                        coroutineScope.launch {
+                            delay(300)
+                            val runtime = withContext(Dispatchers.IO) { nodeRuntimeStore.read() }
+                            nodeRunning = runtime.running
+                            nodeEndpoint = runtime.endpoint
+                            nodeRuntimeMessage = runtime.message
+                        }
+                    },
+                    enabled = nodeRunning,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Остановить сервер") }
                 OutlinedButton(
                     onClick = {
                         coroutineScope.launch {
                             try {
+                                StorageNodeService.stop(appContext)
                                 val state = withContext(Dispatchers.IO) { contributionStore.disable() }
                                 contributionEnabled = state.enabled
+                                contributionRole = state.role
+                                contributionGb = state.gigabytes.toString()
+                                nodeRunning = false
+                                nodeRuntimeMessage = "Узел остановлен."
                                 contributionStatus = "Пожертвование отключено. Файлы пользователя не затрагиваются."
                             } catch (error: Exception) {
                                 contributionStatus = error.message ?: "Не удалось отключить пожертвование."
@@ -802,7 +883,7 @@ private fun HomeScreen(
                 ) { Text("Отозвать пожертвование") }
                 Text(contributionStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                 if (contributionNodeId.isNotBlank()) Text("ID узла: $contributionNodeId", fontSize = 10.sp)
-                Text("Важно: сейчас сохраняется только твоё согласие и выбранный объём. Реальное хранение на телефонах, сетевое распределение и автоматический запуск узлов ещё не реализованы. Пока приложение не занимает выбранное место и не передаёт файлы.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Text("Сервер принимает до 1 МБ за один блок и хранит блоки в закрытой папке приложения. Сейчас подключение доступно только устройствам в той же локальной сети; глобальный координатор, автоматическое распределение и передача между телефонами ещё не подключены.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
             }
         }
         Spacer(Modifier.height(20.dp))
@@ -956,7 +1037,7 @@ private fun HomeScreen(
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_TEXT, inviteText)
                             }
-                            appContext.startActivity(Intent.createChooser(shareIntent, "Отправить приглашение в Nexor"))
+                            appContext.startActivity(Intent.createChooser(shareIntent, "Отправить приглашение в Nexor").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
                     },
                     enabled = contactIdInput.length in 6..32,
@@ -1107,6 +1188,44 @@ private fun HomeScreen(
             )
         }
         }
+        if (resetOlmSessionDialog) {
+            AlertDialog(
+                onDismissRequest = { resetOlmSessionDialog = false },
+                title = { Text("Сбросить криптосессию?") },
+                text = {
+                    Text("Будет удалено только сохранённое состояние Olm-сессии для выбранного чата. История сообщений останется. При следующем подключении создастся новая сессия. Делай это только после повторной сверки полного отпечатка контакта.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        try {
+                            val contact = trustedContacts.firstOrNull {
+                                stableConversationId(userId, it.nexorId) == activeConversationId
+                            } ?: throw IllegalStateException("Сначала выбери доверенный контакт.")
+                            val olmJson = contact.olmPublicBundleJson
+                                ?: throw IllegalStateException("У контакта нет актуального Olm-набора ключей.")
+                            val bundle = org.json.JSONObject(olmJson)
+                            val fingerprint = PeerSessionIdentity.fingerprint(
+                                contact.nexorId,
+                                bundle.getString("curve25519_identity_key"),
+                                bundle.getString("ed25519_signing_key"),
+                                contact.signingPublicKeyJson
+                            )
+                            VodozemacSessionStore(appContext)
+                                .resetConversationForVerifiedPeerChange(activeConversationId, fingerprint)
+                            p2pSession?.close()
+                            p2pSession = null
+                            p2pError = "Криптосессия сброшена. История сохранена; при следующем подключении будет создан новый Olm-сеанс."
+                        } catch (error: Exception) {
+                            p2pError = error.message ?: "Не удалось сбросить криптосессию."
+                        }
+                        resetOlmSessionDialog = false
+                    }) { Text("Сбросить") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { resetOlmSessionDialog = false }) { Text("Отмена") }
+                }
+            )
+        }
         if (selectedTab == 0 && trustedContacts.isEmpty()) {
             Text("Чаты", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
@@ -1150,17 +1269,22 @@ private fun HomeScreen(
                     Text("Выбранный чат: " + trustedContacts.firstOrNull { stableConversationId(userId, it.nexorId) == activeConversationId }?.nexorId.orEmpty(), fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("Строгий режим без серверов: нет DHT, каталога, STUN, TURN и облачной очереди. Для соединения обменяйтесь кодами offer/answer вручную. Лучше всего работает в одной Wi-Fi сети; через разные сети прямое соединение может быть недоступно.")
+                Text("Сигнализация WebRTC автоматически передаётся через зашифрованные записи DHT. Сам чат и звонки идут напрямую между устройствами. Для надёжной работы через мобильные сети и NAT всё ещё может понадобиться TURN; без него соединение лучше всего работает в одной Wi-Fi сети или при прямой доступности устройств.")
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = remotePeerDescription, onValueChange = { remotePeerDescription = it.take(50000) }, modifier = Modifier.fillMaxWidth(), label = { Text("Вставь предложение/ответ собеседника") }, minLines = 3)
                 Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Я создаю соединение", modifier = Modifier.weight(1f))
-                    Switch(checked = initiator, onCheckedChange = { initiator = it })
-                }
+                Text(
+                    "Роль WebRTC выбирается автоматически по Nexor ID, чтобы на двух устройствах не возникло двух одновременных offer.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                )
                 Spacer(Modifier.height(6.dp))
                 Text("Состояние: $p2pStatus", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                 if (p2pError.isNotBlank()) Text(p2pError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                TextButton(
+                    onClick = { resetOlmSessionDialog = true },
+                    enabled = activeConversationId.isNotBlank()
+                ) { Text("Сбросить криптосессию") }
                 Button(
                     onClick = {
                         val contact = trustedContacts.firstOrNull {
@@ -1170,6 +1294,9 @@ private fun HomeScreen(
                             p2pError = "Сначала выбери и подтверди контакт."
                         } else {
                             p2pError = ""
+                            // Deterministic role selection: exactly one device initiates
+                            // the first WebRTC offer for this contact pair.
+                            initiator = userId < contact.nexorId
                             p2pCreating = true
                             p2pSession?.close()
                             p2pSession = null
@@ -1180,10 +1307,23 @@ private fun HomeScreen(
                             p2pStatus = "Подготавливаю защищённую P2P-сессию…"
                             coroutineScope.launch {
                                 try {
-                                    val session = withContext(Dispatchers.IO) {
+                                    val created = withContext(Dispatchers.IO) {
                                         val cryptoIdentity = MessageCryptoIdentityStore(appContext).loadOrCreate()
                                         val signingIdentity = MessageSigningIdentityStore(appContext).loadOrCreate()
-                                        P2PMessageSession(
+                                        val signalChannel = runCatching {
+                                            dhtDiscovery.startAndAnnounce(userId)
+                                            DhtSignalingChannel(
+                                                discovery = dhtDiscovery,
+                                                localUserId = userId,
+                                                remoteUserId = contact.nexorId,
+                                                conversationId = activeConversationId,
+                                                localEncryptionIdentity = cryptoIdentity,
+                                                remoteEncryptionPublicKeyJson = contact.encryptionPublicKeyJson,
+                                                localSigningIdentity = signingIdentity,
+                                                trustedRemoteSigningPublicKeyJson = contact.signingPublicKeyJson
+                                            )
+                                        }.getOrNull()
+                                        val session = P2PMessageSession(
                                             context = appContext,
                                             initiator = initiator,
                                             localUserId = userId,
@@ -1199,7 +1339,21 @@ private fun HomeScreen(
                                                 override fun onLocalDescription(descriptionJson: String) {
                                                     mainHandler.post {
                                                         localPeerDescription = descriptionJson
-                                                        p2pStatus = "Код прямого соединения готов. Передай его собеседнику."
+                                                        p2pStatus = "Описание WebRTC создано."
+                                                    }
+                                                    signalChannel?.let { channel ->
+                                                        Thread({
+                                                            try {
+                                                                channel.publishLocalDescription(descriptionJson)
+                                                                mainHandler.post {
+                                                                    dhtStatus = "Зашифрованная DHT-сигнализация: описание опубликовано."
+                                                                }
+                                                            } catch (error: Exception) {
+                                                                mainHandler.post {
+                                                                    dhtStatus = "Не удалось опубликовать описание в DHT: " + (error.message ?: "ошибка")
+                                                                }
+                                                            }
+                                                        }, "Nexor-DHT-publish").start()
                                                     }
                                                 }
                                                 override fun onConnectionState(state: String) {
@@ -1208,6 +1362,15 @@ private fun HomeScreen(
                                                         if (state == "REMOTE_VIDEO_TRACK_READY") {
                                                             remoteVideoReady = true
                                                             videoCallStatus = "Видеопоток собеседника подключён."
+                                                        }
+                                                        if (state == "REMOTE_AUDIO_TRACK_READY") {
+                                                            audioCallStatus = "Аудиоканал собеседника подключён."
+                                                        }
+                                                        if (state == "ICE_CONNECTED") {
+                                                            if (audioPrepared || videoPrepared) {
+                                                                audioCallStatus = "Звонок соединён напрямую."
+                                                                videoCallStatus = "Медиасоединение установлено."
+                                                            }
                                                         }
                                                         if (state == "VIDEO_STOPPED") {
                                                             videoPrepared = false
@@ -1234,9 +1397,23 @@ private fun HomeScreen(
                                                     try {
                                                         val completed = fileTransferReceiver.accept(frame)
                                                         if (completed != null) {
+                                                            val report = NexorFileGuard.inspect(
+                                                                completed,
+                                                                File(appContext.filesDir, "received_files")
+                                                            )
                                                             mainHandler.post {
                                                                 receivedFileToSave = completed
-                                                                p2pStatus = "Файл получен: ${completed.name}"
+                                                                receivedFileGuardReport = report
+                                                                val isVoiceOrVideo = completed.name.startsWith("nexor_voice_") ||
+                                                                    completed.name.startsWith("nexor_video_")
+                                                                if (isVoiceOrVideo && report.verdict == NexorFileGuard.Verdict.MEDIA_PREVIEW_ALLOWED) {
+                                                                    receivedMediaFiles = (receivedMediaFiles + completed).takeLast(20)
+                                                                }
+                                                                p2pStatus = when (report.verdict) {
+                                                                    NexorFileGuard.Verdict.MEDIA_PREVIEW_ALLOWED -> "Файл получен. Проверка структуры пройдена; антивирусная проверка не выполнялась."
+                                                                    NexorFileGuard.Verdict.QUARANTINED_FOR_REVIEW -> "Файл помещён в закрытое хранилище Nexor для ручной проверки."
+                                                                    NexorFileGuard.Verdict.REJECTED -> "Файл отклонён проверкой Nexor Guard."
+                                                                }
                                                             }
                                                         }
                                                     } catch (error: Exception) {
@@ -1259,15 +1436,21 @@ private fun HomeScreen(
                                                     }
                                                 }
                                             },
-                                            fallbackRelayClient = null,
                                             turnServerConfig = null,
                                             strictServerless = true
                                         )
+                                        session to signalChannel
                                     }
+                                    val session = created.first
                                     p2pSession?.close()
                                     p2pSession = session
-                                    dhtSignalChannel = null
+                                    dhtSignalChannel = created.second
                                     dhtSignalApplied = false
+                                    dhtStatus = if (created.second != null) {
+                                        "DHT-узел запущен. Ожидаю зашифрованный сигнал собеседника."
+                                    } else {
+                                        "DHT не запустилась; доступен ручной обмен SDP-кодами."
+                                    }
                                     chatLines = withContext(Dispatchers.IO) {
                                         formatChatHistory(EncryptedMessageHistoryStore(appContext).readConversation(activeConversationId))
                                     }
@@ -1285,23 +1468,23 @@ private fun HomeScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (p2pCreating) "Создаю соединение…" else if (p2pSession == null) "Подключиться к выбранному контакту" else "Переподключить P2P") }
                 if (p2pSession != null) {
-                    OutlinedButton(
-                        onClick = {
-                            if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                audioPrepared = p2pSession?.prepareAudioCall() == true
-                                audioCallStatus = if (audioPrepared) "Микрофон готов." else "Не удалось подготовить микрофон."
-                            } else microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text(if (audioPrepared) "Микрофон подготовлен" else "Разрешить микрофон для аудиозвонка") }
                     Button(
                         onClick = {
-                            val started = p2pSession?.startAudioCall() == true
-                            audioCallStatus = if (started) "Создано новое SDP-предложение с аудио. Передай его собеседнику." else "Сначала подготовь микрофон."
+                            val session = p2pSession
+                            if (session == null) {
+                                audioCallStatus = "Сначала подключись к контакту."
+                            } else if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                pendingAudioCall = true
+                                microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                audioPrepared = session.prepareAudioCall()
+                                val started = audioPrepared && session.startAudioCall()
+                                audioCallStatus = if (started) "Вызов отправлен через зашифрованную DHT-сигнализацию." else "Не удалось подготовить микрофон или начать звонок."
+                            }
                         },
-                        enabled = audioPrepared && p2pStatus == "DATA_CHANNEL_OPEN",
+                        enabled = p2pStatus == "DATA_CHANNEL_OPEN",
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Начать аудиозвонок / создать offer") }
+                    ) { Text(if (audioPrepared) "Позвонить ещё раз" else "Позвонить") }
                     OutlinedButton(
                         onClick = {
                             val notified = p2pSession?.endAudioCall() == true
@@ -1374,9 +1557,10 @@ private fun HomeScreen(
                     }
                     Text(videoCallStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                     if (localPeerDescription.isNotBlank()) {
-                        Text("Твой код подключения (скопируй и отправь собеседнику):", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Text("Резервный код подключения (если DHT недоступна):", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         SelectionContainer { Text(localPeerDescription, fontSize = 10.sp, color = MaterialTheme.colorScheme.primary) }
                     }
+                    Text(dhtStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                     OutlinedButton(
                         onClick = {
                             if (remotePeerDescription.contains("m=audio") && !audioPrepared) {
@@ -1482,6 +1666,23 @@ private fun HomeScreen(
                                     }
                                 }
                             }
+                            receivedMediaFiles.forEach { mediaFile ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(0.86f),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                        shape = RoundedCornerShape(16.dp)
+                                    ) {
+                                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            ReceivedMediaPreview(file = mediaFile)
+                                            TextButton(
+                                                onClick = { attachmentSaveLauncher.launch(mediaFile.name) },
+                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                                            ) { Text("Сохранить медиа") }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -1494,15 +1695,57 @@ private fun HomeScreen(
                     if (fileTransferProgress != null) {
                         Text(fileTransferProgress!!, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                     }
+                    if (mediaRecordingStatus.isNotBlank()) {
+                        Text(mediaRecordingStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                    }
                     if (receivedFileToSave != null) {
+                        val guardReport = receivedFileGuardReport
+                        if (guardReport != null) {
+                            Text(
+                                "Nexor Guard · ${guardReport.title}\n${guardReport.details}",
+                                fontSize = 11.sp,
+                                color = if (guardReport.verdict == NexorFileGuard.Verdict.REJECTED) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                            )
+                        }
                         TextButton(onClick = { attachmentSaveLauncher.launch(receivedFileToSave!!.name) }) {
                             Text("Сохранить полученный файл: ${receivedFileToSave!!.name}")
+                        }
+                        TextButton(onClick = {
+                            receivedFileToSave?.delete()
+                            receivedMediaFiles = receivedMediaFiles.filterNot { it == receivedFileToSave }
+                            receivedFileToSave = null
+                            receivedFileGuardReport = null
+                            p2pStatus = "Полученный файл удалён из хранилища Nexor."
+                        }) {
+                            Text("Удалить полученный файл")
                         }
                     }
                     if (notificationStatus.isNotBlank()) {
                         Text(notificationStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
                     }
                     Text("Файлы до 500 МБ передаются частями напрямую по P2P и шифруются через Olm. Оба устройства должны быть подключены.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                if (mediaRecorder == null) requestMediaRecording("voice")
+                                else if (mediaRecordingKind == "voice") stopMediaRecording(true)
+                            },
+                            enabled = !mediaSending && (mediaRecorder == null || mediaRecordingKind == "voice"),
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (mediaRecordingKind == "voice") "Отправить голосовое" else "🎙 Голосовое") }
+                        OutlinedButton(
+                            onClick = {
+                                if (mediaRecorder == null) requestMediaRecording("video")
+                                else if (mediaRecordingKind == "video") stopMediaRecording(true)
+                            },
+                            enabled = !mediaSending && (mediaRecorder == null || mediaRecordingKind == "video"),
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (mediaRecordingKind == "video") "Отправить кружочек" else "◉ Кружочек") }
+                    }
+                    if (mediaRecorder != null) {
+                        TextButton(onClick = { stopMediaRecording(false) }) { Text("Отменить запись") }
+                    }
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -1644,21 +1887,21 @@ private fun HomeScreen(
                 ) { Text("Сохранить TURN-настройки") }
                 Text(turnStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                 Spacer(Modifier.height(4.dp))
-                Text("Не вставляй сюда пароль администратора. Используй только отдельные временные TURN-учётные данные. Без размещённого TURN-сервера это поле само по себе соединение не улучшит.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                Text("Используй здесь только отдельные временные TURN-учётные данные. Без размещённого TURN-сервера это поле само по себе соединение не улучшит.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
             }
         }
         Spacer(Modifier.height(16.dp))
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(18.dp)) {
-                Text("Резервная доставка при сбое P2P", fontWeight = FontWeight.SemiBold)
+                Text("Настройки телефонного узла", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
-                Text("Обычно сообщения идут напрямую через P2P. Этот адрес используется только как временная очередь, когда P2P-канал не принимает зашифрованное сообщение.")
+                Text("Эти настройки относятся только к регистрации телефонного узла. Они не используются для хранения или пересылки сообщений: отложенные сообщения остаются только на телефоне отправителя.")
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = fallbackRelayBaseUrl,
                     onValueChange = { fallbackRelayBaseUrl = it.take(512) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("HTTPS-адрес резервного сервиса") },
+                    label = { Text("HTTPS-адрес координатора Nexor") },
                     singleLine = true
                 )
                 Spacer(Modifier.height(8.dp))
@@ -1666,7 +1909,7 @@ private fun HomeScreen(
                     value = fallbackRelayToken,
                     onValueChange = { fallbackRelayToken = it.take(512) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Персональный токен этого Nexor ID") },
+                    label = { Text("Персональный токен аккаунта Nexor") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true
                 )
@@ -1675,27 +1918,27 @@ private fun HomeScreen(
                     onClick = {
                         try {
                             fallbackRelayConfigStore.save(FallbackRelayConfig(fallbackRelayBaseUrl.trim(), fallbackRelayToken.trim()))
-                            fallbackRelayStatus = "Настройки сохранены зашифрованно, но строгий режим резервный сервер не использует."
+                            fallbackRelayStatus = "Настройки телефонного узла сохранены в Android Keystore. Сообщения через этот координатор не хранятся и не пересылаются."
                             p2pSession?.close()
                             p2pSession = null
-                            p2pStatus = "Переподключись для применения настроек резервной доставки."
+                            p2pStatus = "Переподключись для применения настроек телефонного узла."
                         } catch (error: Exception) {
                             fallbackRelayStatus = error.message ?: "Не удалось сохранить настройки."
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Сохранить резервные настройки") }
+                ) { Text("Сохранить настройки узла") }
                 OutlinedButton(
                     onClick = {
                         fallbackRelayConfigStore.clear()
                         fallbackRelayBaseUrl = ""
                         fallbackRelayToken = ""
-                        fallbackRelayStatus = "Резервная доставка отключена."
+                        fallbackRelayStatus = "Настройки телефонного узла очищены."
                         p2pSession?.close()
                         p2pSession = null
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Отключить резервную доставку") }
+                ) { Text("Очистить настройки узла") }
                 Text(fallbackRelayStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                 Spacer(Modifier.height(4.dp))
                 Text("Пока сервер не размещён и личные токены не выданы, функция не активна. Токен хранится с шифрованием Android Keystore; не отправляй его никому.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
@@ -1712,12 +1955,12 @@ private fun HomeScreen(
                 }
                 if (transparencyExpanded) {
                     Text("• Профиль хранится в зашифрованном виде в приватном хранилище приложения; ключ создаёт Android Keystore.")
-                    Text("• Пароль панели администратора хранится как солёный PBKDF2-HMAC-SHA256-верификатор, а не как открытый текст.")
+                    Text("• Локальные данные профиля защищаются средствами Android Keystore.")
                     Text("• Проверка текста и ссылок выполняется локально эвристиками; она может ошибаться и не является антивирусом.")
                     Text("• В строгом режиме приложение не запускает DHT и не обращается к серверам сигналинга, STUN, TURN или резервного хранения. Offer/answer передаются вручную между контактами. Сообщения остаются в зашифрованной локальной очереди до прямого соединения; доставка подтверждается только квитанцией получателя.")
                     Text("• Небольшие вложения до 96 КБ проходят через тот же зашифрованный конверт. Большие файлы пока не поддерживаются.")
                     Text("• Уведомления приходят только при активной P2P-сессии; push при закрытом приложении не настроен. В строгом режиме STUN/TURN и резервный сервер намеренно отключены.")
-                    Text("• Локальный пароль администратора не защищает сервер и может быть обойдён при модификации приложения или компрометации устройства.")
+                    Text("• Защита локального приложения не заменяет проверку безопасности сервера и устройства.")
                     Text("Не отправляй секретные данные через эту тестовую сборку.")
                 }
             }
@@ -1731,8 +1974,8 @@ private fun HomeScreen(
                 StatusLine("Ключ профиля", "Android Keystore")
                 StatusLine("WebRTC P2P-транспорт", "Интегрирован; тест двух устройств нужен")
                 StatusLine("Подтверждения и повторы", "Реализованы; тест двух устройств нужен")
-                StatusLine("Шифрование сообщений", "HPKE-прототип; E2EE не подтверждено")
-                StatusLine("vodozemac Olm / Double Ratchet", "Экспериментальное ядро; не подключено к чатам")
+                StatusLine("Шифрование сообщений", "Olm ratchet поверх P2P; тест двух устройств нужен")
+                StatusLine("vodozemac Olm / Double Ratchet", "Подключено к активному P2P-чату; экспериментально")
                 StatusLine("Проверка ключа контакта", "Ручная сверка отпечатка")
                 StatusLine("Вложения", "До 96 КБ")
                 StatusLine("Уведомления", "Только при активной сессии")
@@ -1757,7 +2000,7 @@ private fun HomeScreen(
                     Text("Лицензия: Apache License 2.0.")
                     Text("Исходный проект: https://github.com/matrix-org/vodozemac")
                     Text("Текст лицензии включён в пакет проекта: LICENSES/Apache-2.0.txt.")
-                    Text("Статус интеграции: Rust JNI-библиотеки собраны для arm64-v8a и x86_64; Kotlin-фасад и Android Keystore подключены. Активный P2P-чат пока не переведён на vodozemac.")
+                    Text("Статус интеграции: Rust JNI-библиотеки собраны для arm64-v8a и x86_64; Kotlin-фасад и Android Keystore подключены. Активный P2P-чат использует Olm ratchet; совместимость двух независимых устройств ещё нужно проверить.")
                     Button(
                         onClick = {
                             vodozemacRuntimeStatus = "Проверяю нативный модуль…"
@@ -1794,7 +2037,7 @@ private fun HomeScreen(
         }
     }
     }
-}
+    }
 
 
 private fun generateRoomToken(): String {
@@ -1804,15 +2047,20 @@ private fun generateRoomToken(): String {
 }
 
 
-private const val NEXOR_NOTIFICATION_CHANNEL = "nexor_messages"
+private const val NEXOR_NOTIFICATION_CHANNEL = "nexor_messages_silent_v2"
 
 private fun createNexorNotificationChannel(context: Context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         val channel = NotificationChannel(
             NEXOR_NOTIFICATION_CHANNEL,
-            "Сообщения Nexor",
-            NotificationManager.IMPORTANCE_DEFAULT
-        ).apply { description = "Уведомления о новых сообщениях Nexor" }
+            "Сообщения Nexor (без звука)",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Тихие уведомления о новых сообщениях Nexor"
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+        }
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 }
@@ -1833,7 +2081,8 @@ private fun postIncomingNotification(context: Context, senderId: String) {
         .setContentText("Новое сообщение от $senderId")
         .setContentIntent(pendingIntent)
         .setAutoCancel(true)
-        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .setPriority(NotificationCompat.PRIORITY_LOW)
+        .setSilent(true)
         .build()
     runCatching { NotificationManagerCompat.from(context).notify(senderId.hashCode(), notification) }
 }

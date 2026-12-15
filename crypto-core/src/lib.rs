@@ -1,8 +1,10 @@
 //! Nexor's experimental Olm/Double Ratchet core.
 //!
-//! This crate is deliberately isolated from the Android runtime until the JNI
-//! bridge, encrypted persistence, and two-device interoperability tests are complete.
-//! Never pass plaintext or pickle keys to a signaling or discovery service.
+//! This crate is called by the Android app through its JNI bridge. Account and
+//! session pickles are encrypted with a per-install pickle key protected by
+//! Android Keystore. Two-independent-device interoperability and external
+//! security review remain outstanding. Never pass plaintext or pickle keys to
+//! signaling or discovery services.
 
 use serde::{Deserialize, Serialize};
 use vodozemac::olm::{
@@ -253,6 +255,54 @@ mod tests {
         );
 
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn tampered_ciphertext_is_rejected_by_olm_authentication() {
+        let alice_key = [0x41; 32];
+        let bob_key = [0x52; 32];
+        let alice = create_account(&alice_key).unwrap();
+        let bob = create_account(&bob_key).unwrap();
+
+        let first = start_outbound_session(
+            &alice.encrypted_pickle,
+            &alice_key,
+            &bob.public_bundle.curve25519_identity_key,
+            &bob.public_bundle.ed25519_signing_key,
+            &bob.public_bundle.one_time_key_id,
+            &bob.public_bundle.one_time_curve25519_key,
+            &bob.public_bundle.one_time_key_signature,
+            b"initial handshake",
+        ).unwrap();
+        let bob_received = accept_first_message(
+            &bob.encrypted_pickle,
+            &bob_key,
+            &alice.public_bundle.curve25519_identity_key,
+            &first.first_message,
+        ).unwrap();
+        let outbound = encrypt_message(
+            &first.encrypted_session_pickle,
+            &alice_key,
+            b"confidential payload",
+        ).unwrap();
+
+        let mut tampered = outbound.message.clone();
+        let replacement = if tampered.ciphertext.starts_with('A') { 'B' } else { 'A' };
+        tampered.ciphertext.replace_range(0..1, &replacement.to_string());
+
+        assert!(decrypt_message(
+            &bob_received.encrypted_session_pickle,
+            &bob_key,
+            &tampered,
+        ).is_err());
+    }
+
+    #[test]
+    fn encrypted_pickle_cannot_be_opened_with_another_device_key() {
+        let owner_key = [0x61; 32];
+        let wrong_key = [0x62; 32];
+        let account = create_account(&owner_key).unwrap();
+        assert!(restore_account(&account.encrypted_pickle, &wrong_key).is_err());
     }
 
     #[test]

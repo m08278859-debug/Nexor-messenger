@@ -17,11 +17,12 @@ data class ContactIdentityBundle(
     val olmPublicBundleJson: String? = null
 ) {
     init {
-        require(nexorId.isNotBlank()) { "Nexor ID is required" }
+        require(SecurityInputPolicy.isSafeIdentifier(nexorId)) { "Nexor ID is invalid" }
         require(encryptionPublicKeyJson.isNotBlank()) { "Encryption public key is required" }
         require(signingPublicKeyJson.isNotBlank()) { "Signing public key is required" }
+        require(canonicalBytes().size <= MAX_BUNDLE_BYTES) { "Contact identity bundle is too large" }
         olmPublicBundleJson?.let { encoded ->
-            require(encoded.length <= MAX_OLM_BUNDLE_LENGTH) { "Olm public bundle is too large" }
+            require(encoded.toByteArray(Charsets.UTF_8).size <= MAX_OLM_BUNDLE_BYTES) { "Olm public bundle is too large" }
             val json = JSONObject(encoded)
             require(json.has("curve25519_identity_key")) { "Olm identity key is missing" }
             require(json.has("ed25519_signing_key")) { "Olm signing key is missing" }
@@ -66,11 +67,11 @@ data class ContactIdentityBundle(
     companion object {
         const val CURRENT_VERSION = 2
         private const val LEGACY_VERSION = 1
-        private const val MAX_BUNDLE_LENGTH = 32_768
-        private const val MAX_OLM_BUNDLE_LENGTH = 8_192
+        private const val MAX_BUNDLE_BYTES = 32_768
+        private const val MAX_OLM_BUNDLE_BYTES = 8_192
 
         fun decode(encoded: String): ContactIdentityBundle {
-            require(encoded.length <= MAX_BUNDLE_LENGTH) { "Contact bundle is too large" }
+            require(encoded.toByteArray(Charsets.UTF_8).size <= MAX_BUNDLE_BYTES) { "Contact bundle is too large" }
             val json = JSONObject(encoded)
             return when (json.getInt("version")) {
                 LEGACY_VERSION -> ContactIdentityBundle(

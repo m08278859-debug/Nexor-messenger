@@ -2,7 +2,7 @@ name: Relay tests
 
 on:
   push:
-    branches: [ "feature/p2p-first-fallback-storage" ]
+    branches: [ "feature/p2p-first-fallback-storage", "feature/phone-storage-node-server" ]
     paths:
       - "relay/**"
       - ".github/workflows/relay-tests.yml"

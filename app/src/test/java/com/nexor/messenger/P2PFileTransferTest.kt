@@ -35,6 +35,16 @@ class P2PFileTransferTest {
     }
 
     @Test
+    fun rejectsOversizedChunkFramesBeforeJsonParsing() {
+        try {
+            P2PFileTransferProtocol.decodeChunk("x".repeat(96 * 1024 + 1))
+            fail("Expected oversized frame rejection")
+        } catch (_: IllegalArgumentException) {
+            // Expected: size is checked before JSON parsing.
+        }
+    }
+
+    @Test
     fun rejectsFilesLargerThan500MiB() {
         try {
             P2PFileTransferProtocol.manifest(

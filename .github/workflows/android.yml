@@ -2,9 +2,9 @@ name: Android build
 
 on:
   push:
-    branches: [ "main", "feature/e2ee-message-core", "feature/nexter-ui-refresh", "feature/nexter-mesh-discovery", "feature/vodozemac-e2ee-core", "feature/p2p-first-fallback-storage", "feature/strict-serverless-p2p", "feature/p2p-file-transfer-500mb", "feature/audio-calls-optional-phone", "feature/admin-moderator-storage-contributions" ]
+    branches: [ "main", "feature/e2ee-message-core", "feature/nexter-ui-refresh", "feature/nexter-mesh-discovery", "feature/vodozemac-e2ee-core", "feature/p2p-first-fallback-storage", "feature/strict-serverless-p2p", "feature/p2p-file-transfer-500mb", "feature/audio-calls-optional-phone", "feature/admin-moderator-storage-contributions", "feature/phone-storage-node-server" ]
   pull_request:
-    branches: [ "main", "feature/p2p-first-fallback-storage", "feature/strict-serverless-p2p", "feature/p2p-file-transfer-500mb", "feature/audio-calls-optional-phone" ]
+    branches: [ "main", "feature/p2p-first-fallback-storage", "feature/strict-serverless-p2p", "feature/p2p-file-transfer-500mb", "feature/audio-calls-optional-phone", "feature/phone-storage-node-server", "feature/admin-moderator-storage-contributions" ]
   workflow_dispatch:
 
 jobs:
@@ -37,6 +37,8 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Run Android lint checks
+        run: gradle lintDebug
       - name: Run unit tests
         run: gradle testDebugUnitTest
       - name: Build debug APK
