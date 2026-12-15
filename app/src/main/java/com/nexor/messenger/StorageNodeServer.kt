@@ -10,9 +10,14 @@ import java.io.FileOutputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Authenticated HTTP storage endpoint for opaque, already-encrypted chunks.
@@ -27,7 +32,7 @@ internal class StorageNodeServer(
 ) : Closeable {
     private val directory = File(context.applicationContext.filesDir, "nexor_storage_node/chunks")
     private val server = ServerSocket()
-    private val workers = Executors.newFixedThreadPool(4)
+    private val workers = ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(32))
     private val seenNonces = ConcurrentHashMap<String, Long>()
     @Volatile private var closed = false
 
@@ -41,7 +46,11 @@ internal class StorageNodeServer(
             while (!closed) {
                 try {
                     val socket = server.accept()
-                    workers.execute { handle(socket) }
+                    try {
+                        workers.execute { handle(socket) }
+                    } catch (_: RejectedExecutionException) {
+                        runCatching { socket.close() }
+                    }
                 } catch (_: Exception) {
                     if (!closed) close()
                 }
@@ -85,8 +94,12 @@ internal class StorageNodeServer(
                     bearerToken, timestamp, nonce, request[0], path, body, signature
                 )
                 val now = System.currentTimeMillis()
-                seenNonces.entries.removeIf { now - it.value > 120_000L }
-                if (!authenticated || seenNonces.putIfAbsent(nonce, now) != null) {
+                val nonceAccepted = if (!authenticated) false else synchronized(seenNonces) {
+                    seenNonces.entries.removeIf { now - it.value > NONCE_TTL_MS }
+                    if (seenNonces.size >= MAX_SEEN_NONCES) false
+                    else seenNonces.putIfAbsent(nonce, now) == null
+                }
+                if (!authenticated || !nonceAccepted) {
                     respond(client, 401, "Unauthorized", """{"error":"unauthorized"}""")
                     return
                 }
@@ -123,8 +136,7 @@ internal class StorageNodeServer(
                             }
                             val temp = File(directory, "." + id + ".tmp")
                             FileOutputStream(temp).use { it.write(bytes); it.fd.sync() }
-                            if (target.exists()) target.delete()
-                            check(temp.renameTo(target))
+                            commitTempFile(temp, target)
                         }
                         respond(client, 201, "Created", JSONObject()
                             .put("id", id).put("bytes", length)
@@ -135,7 +147,15 @@ internal class StorageNodeServer(
                             respond(client, 404, "Not Found", """{"error":"chunk_not_found"}""")
                             return
                         }
-                        val bytes = target.readBytes()
+                        val bytes = try {
+                            readChunk(id) ?: run {
+                                respond(client, 404, "Not Found", """{\"error\":\"chunk_not_found\"}""")
+                                return
+                            }
+                        } catch (_: Exception) {
+                            respond(client, 500, "Internal Server Error", """{\"error\":\"stored_chunk_integrity_failure\"}""")
+                            return
+                        }
                         respondBytes(client, 200, "OK", bytes, "application/octet-stream")
                     }
                     "DELETE" -> {
@@ -164,8 +184,7 @@ internal class StorageNodeServer(
             }
             val temp = File(directory, ".$id.tmp")
             FileOutputStream(temp).use { it.write(bytes); it.fd.sync() }
-            if (target.exists()) target.delete()
-            check(temp.renameTo(target)) { "Could not commit encrypted storage block" }
+            commitTempFile(temp, target)
         }
     }
 
@@ -174,6 +193,8 @@ internal class StorageNodeServer(
         require(id.matches(CHUNK_ID))
         val target = File(directory, id)
         if (!target.isFile) return null
+        val size = target.length()
+        if (size !in 1..MAX_CHUNK_BYTES) throw IllegalStateException("Stored ciphertext block has an invalid size")
         val bytes = target.readBytes()
         if (sha256(bytes) != id) throw IllegalStateException("Stored ciphertext block failed integrity check")
         return bytes
@@ -185,6 +206,14 @@ internal class StorageNodeServer(
     }
 
     fun storageUsedBytes(): Long = usedBytes()
+
+    private fun commitTempFile(temp: File, target: File) {
+        try {
+            Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
 
     private fun usedBytes(): Long = directory.listFiles()
         ?.filter { it.isFile && !it.name.endsWith(".tmp") }
@@ -251,6 +280,8 @@ internal class StorageNodeServer(
         const val DEFAULT_PORT = 39147
         private const val MAX_HEADER_BYTES = 8 * 1024
         private const val MAX_CHUNK_BYTES = 1024L * 1024L
+        private const val MAX_SEEN_NONCES = 10_000
+        private const val NONCE_TTL_MS = 120_000L
         private val CHUNK_ID = Regex("[a-f0-9]{64}")
     }
 }
