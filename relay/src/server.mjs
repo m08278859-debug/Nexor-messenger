@@ -4,7 +4,7 @@ import os from "node:os";
 import { createStorageNodeRegistry, normalizeStorageRole } from "./storage-node-registry.mjs";
 import { createStorageNodeTransfer } from "./storage-node-transfer.mjs";
 import { createB2ClientFromEnv, createB2Storage } from "./b2-storage.mjs";
-import { validateEnvelope, validateDeliveryWindow, DEFAULT_TTL_SECONDS, FREE_TIER_STORAGE_BYTES, MAX_ENVELOPE_BYTES } from "./queue-policy.mjs";
+import { validateEnvelope, validateDeliveryWindow, createFixedWindowRateLimiter, DEFAULT_TTL_SECONDS, FREE_TIER_STORAGE_BYTES, MAX_ENVELOPE_BYTES } from "./queue-policy.mjs";
 import { Pool } from "pg";
 
 const MAX_BODY_BYTES = MAX_ENVELOPE_BYTES * 4 / 3 + 64 * 1024;
@@ -107,7 +107,11 @@ function decodeBase64(value) {
 export function createRelayServer({ storage, pool, users, roles = new Map(), storageNodes = null, now = () => Date.now() }) {
   if (!storage || !pool || !users) throw new TypeError("storage, PostgreSQL pool, and user token map are required");
   const nodeRegistry = storageNodes ?? createStorageNodeRegistry({ pool, roles, now });
-  const nodeTransfer = createStorageNodeTransfer({ pool, registry: nodeRegistry, users, authenticate, readJson, send, allowRequest: (userId) => withinRateLimit(userId), now });
+  // Rate-limit unauthenticated traffic before routing, including health checks and node endpoints.
+  // Use the socket peer address; never trust caller-supplied X-Forwarded-For headers here.
+  const allowIpRequest = createFixedWindowRateLimiter({ limit: 300, windowMs: 60_000, maxKeys: 20_000, now });
+  const allowUserRequest = createFixedWindowRateLimiter({ limit: 120, windowMs: 60_000, maxKeys: 10_000, now });
+  const nodeTransfer = createStorageNodeTransfer({ pool, registry: nodeRegistry, users, authenticate, readJson, send, allowRequest: allowUserRequest, now });
 
   const metricsStartedAt = Date.now();
   const metricsCpuStarted = process.cpuUsage();
@@ -300,19 +304,6 @@ export function createRelayServer({ storage, pool, users, roles = new Map(), sto
     return true;
   }
 
-  const requestWindows = new Map();
-  function withinRateLimit(userId) {
-    const timestamp = now();
-    const window = requestWindows.get(userId);
-    if (!window || timestamp - window.startedAt >= 60_000) {
-      requestWindows.set(userId, { startedAt: timestamp, count: 1 });
-      return true;
-    }
-    if (window.count >= 120) return false;
-    window.count += 1;
-    return true;
-  }
-
   async function cleanupExpired() {
     const expired = await pool.query(
       "SELECT id FROM relay_envelopes WHERE expires_at <= NOW() OR (status='uploading' AND created_at < NOW() - INTERVAL '10 minutes') LIMIT 100"
@@ -328,8 +319,10 @@ export function createRelayServer({ storage, pool, users, roles = new Map(), sto
     return expired.rowCount;
   }
 
-  const server = createServer(async (request, response) => {
+  const server = createServer({ headersTimeout: 10_000, requestTimeout: 60_000, keepAliveTimeout: 5_000, maxHeaderSize: 16 * 1024 }, async (request, response) => {
     try {
+      const clientAddress = request.socket.remoteAddress ?? "unknown";
+      if (!allowIpRequest(clientAddress)) return sendTracked(response, 429, { error: "Rate limit exceeded" });
       const url = new URL(request.url ?? "/", "http://localhost");
       if (await nodeTransfer.handle(request, response)) return;
       if (request.method === "GET" && url.pathname === "/health") {
@@ -344,14 +337,13 @@ export function createRelayServer({ storage, pool, users, roles = new Map(), sto
 
       const userId = authenticate(request, users);
       if (!userId) return sendTracked(response, 401, { error: "Unauthorized" });
+      if (!allowUserRequest(userId)) return sendTracked(response, 429, { error: "Rate limit exceeded" });
       if (request.method === "GET" && url.pathname === "/v1/admin/metrics") {
         if (normalizeStorageRole(roles.get(userId)) !== "ADMIN") {
           return sendTracked(response, 403, { error: "Administrator access required" });
         }
         return sendTracked(response, 200, serverMetrics());
       }
-      if (!withinRateLimit(userId)) return sendTracked(response, 429, { error: "Rate limit exceeded" });
-
       if (request.method === "POST" && url.pathname === "/v1/storage/nodes/register") {
         const result = await nodeRegistry.register(userId, await readJson(request));
         return sendTracked(response, 201, result);
