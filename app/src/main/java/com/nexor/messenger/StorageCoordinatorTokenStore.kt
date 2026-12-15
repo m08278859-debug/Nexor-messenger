@@ -30,18 +30,29 @@ internal class StorageCoordinatorTokenStore(context: Context) {
 
     @Synchronized
     fun read(): String? {
-        if (!file.isFile) return null
-        return runCatching {
-            val packed = file.readBytes()
-            require(packed.size > MAGIC.size + IV_BYTES + TAG_BYTES)
-            require(packed.copyOfRange(0, MAGIC.size).contentEquals(MAGIC))
-            val iv = packed.copyOfRange(MAGIC.size, MAGIC.size + IV_BYTES)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, loadOrCreateKey(), GCMParameterSpec(TAG_BITS, iv))
-            cipher.updateAAD(AAD)
-            String(cipher.doFinal(packed.copyOfRange(MAGIC.size + IV_BYTES, packed.size)), Charsets.UTF_8)
-                .also { require(it.length in 32..512 && it.matches(Regex("[A-Za-z0-9._~-]+"))) }
-        }.getOrNull()
+        if (!file.exists()) return null
+        check(file.isFile && file.length() in MIN_PACKED_BYTES..MAX_PACKED_BYTES) {
+            "Токен координатора повреждён или имеет неверный размер. Файл сохранён; требуется явное восстановление."
+        }
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val key = store.getKey(KEY_ALIAS, null) as? SecretKey
+            ?: throw IllegalStateException("Ключ Android Keystore отсутствует. Токен сохранён без изменений; требуется повторная регистрация.")
+        val packed = file.readBytes()
+        require(packed.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)) {
+            "Формат токена координатора повреждён."
+        }
+        val iv = packed.copyOfRange(MAGIC.size, MAGIC.size + IV_BYTES)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
+        cipher.updateAAD(AAD)
+        return String(
+            cipher.doFinal(packed.copyOfRange(MAGIC.size + IV_BYTES, packed.size)),
+            Charsets.UTF_8
+        ).also {
+            require(it.length in 32..512 && it.matches(Regex("[A-Za-z0-9._~-]+"))) {
+                "Расшифрованный токен координатора имеет неверный формат."
+            }
+        }
     }
 
     @Synchronized
@@ -69,6 +80,8 @@ internal class StorageCoordinatorTokenStore(context: Context) {
         const val IV_BYTES = 12
         const val TAG_BITS = 128
         const val TAG_BYTES = 16
+        const val MIN_PACKED_BYTES = 4 + 12 + 32 + 16L
+        const val MAX_PACKED_BYTES = 4 + 12 + 512 + 16L
         val MAGIC = byteArrayOf(0x4e, 0x58, 0x43, 0x31)
         val AAD = "NEXOR_STORAGE_COORDINATOR_TOKEN_V1".toByteArray(Charsets.UTF_8)
     }
