@@ -68,7 +68,11 @@ class MainActivity : ComponentActivity() {
         val profile = (result as? ProfileReadResult.Loaded)?.profile
         val unreadable = result is ProfileReadResult.Unreadable
 
-        val incomingInviteId = intent?.data?.takeIf { it.scheme == "nexter" && it.host == "invite" }?.getQueryParameter("from").orEmpty()
+        val incomingInviteId = intent?.data
+            ?.takeIf { it.scheme == "nexter" && it.host == "invite" }
+            ?.getQueryParameter("from")
+            ?.takeIf { it.matches(Regex("[A-Z0-9]{6,32}")) }
+            .orEmpty()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = androidx.compose.ui.graphics.Color(0xFF75E0C1),
@@ -1973,15 +1977,20 @@ private fun generateRoomToken(): String {
 }
 
 
-private const val NEXOR_NOTIFICATION_CHANNEL = "nexor_messages"
+private const val NEXOR_NOTIFICATION_CHANNEL = "nexor_messages_silent_v2"
 
 private fun createNexorNotificationChannel(context: Context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         val channel = NotificationChannel(
             NEXOR_NOTIFICATION_CHANNEL,
-            "Сообщения Nexor",
-            NotificationManager.IMPORTANCE_DEFAULT
-        ).apply { description = "Уведомления о новых сообщениях Nexor" }
+            "Сообщения Nexor (без звука)",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Тихие уведомления о новых сообщениях Nexor"
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+        }
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 }
@@ -2002,7 +2011,8 @@ private fun postIncomingNotification(context: Context, senderId: String) {
         .setContentText("Новое сообщение от $senderId")
         .setContentIntent(pendingIntent)
         .setAutoCancel(true)
-        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .setPriority(NotificationCompat.PRIORITY_LOW)
+        .setSilent(true)
         .build()
     runCatching { NotificationManagerCompat.from(context).notify(senderId.hashCode(), notification) }
 }
